@@ -9,7 +9,6 @@ import io.github.w133y.bettersnow.core.SnowField;
 import io.github.w133y.bettersnow.snow.Climate;
 import io.github.w133y.bettersnow.snow.SnowRules;
 import io.github.w133y.bettersnow.snow.SnowSprites;
-import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
@@ -17,9 +16,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ServerData;
-import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
-import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
@@ -38,11 +35,11 @@ import java.nio.file.Path;
  *
  * <p>While virtual snow falls (see {@link Climate#virtualSnowfall}) an accumulation level rises
  * continuously; it falls again when the weather clears. Where and how deep the snow lies comes
- * from the noise field in {@link SnowField} and the smooth surface in {@link VirtualSurface}.
+ * from the noise field in {@link SnowField}; it is drawn as flat snow pixels on block tops.
  *
  * <p>Animation: around the player there is a live zone. While the level is changing, snow on
- * full blocks there is left out of the chunk mesh and redrawn from the exact current level
- * every couple of ticks, so outlines creep and thickness changes without any steps. Once the
+ * blocks there is left out of the chunk mesh and redrawn from the exact current level as it
+ * changes, so patches spread and shrink one pixel at a time. Once the
  * level has been still for a moment it is baked back into the chunk mesh with the very same
  * geometry. Outside the zone the chunk mesh follows the level in small steps.
  */
@@ -54,6 +51,8 @@ public final class VirtualSnow {
 	private static final int LIVE_RADIUS = 28;
 	private static final int STILL_TICKS_TO_BAKE = 40;
 	private static final int BAKE_OVERLAP_TICKS = 40;
+	/** Level change after which the live layer is rebuilt (each pixel flips at its own level). */
+	private static final float LIVE_STEP = 1f / 512f;
 
 	/** Level used by chunk meshing. */
 	private static volatile float baked;
@@ -65,9 +64,6 @@ public final class VirtualSnow {
 	private static int stillTicks;
 	private static int overlap;
 	private static String loadedKey;
-	/** Live layer: per vertex x, y, z, u, v, colour bits; per quad one light value. */
-	private static final FloatArrayList VERTS = new FloatArrayList();
-	private static final IntArrayList LIGHT = new IntArrayList();
 	/** Live model caps: one mesh, with per-block (quad end index, light, x, y, z). */
 	private static final net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableMesh CAPS =
 		net.fabricmc.fabric.api.client.renderer.v1.Renderer.get().mutableMesh();
@@ -89,11 +85,6 @@ public final class VirtualSnow {
 	/** Whether virtual snow on full blocks of this column is drawn live (not in the chunk mesh). */
 	public static boolean isLive(int x, int z) {
 		return live && Math.abs(x - liveX) <= LIVE_RADIUS && Math.abs(z - liveZ) <= LIVE_RADIUS;
-	}
-
-	/** Thickness of fully accumulated virtual snow, in blocks. */
-	public static float thickness() {
-		return BetterSnowConfig.get().capThickness / 16f * 0.75f;
 	}
 
 	/** Per-thread cache of column coverage for the current level (meshing asks a lot). */
@@ -182,7 +173,7 @@ public final class VirtualSnow {
 			overlap = BAKE_OVERLAP_TICKS;
 			BetterSnow.remeshLoaded();
 		}
-		if ((live || overlap > 0) && (changing || VERTS.isEmpty() || (level.getGameTime() & 15) == 0)) {
+		if ((live || overlap > 0) && (Math.abs(raw - liveDrawn) >= LIVE_STEP || liveDrawn < 0f || (level.getGameTime() & 15) == 0)) {
 			rebuildLive(level);
 		}
 	}
@@ -201,32 +192,14 @@ public final class VirtualSnow {
 			SectionPos.blockToSectionCoord(cx + r), level.getMaxSectionY(), SectionPos.blockToSectionCoord(cz + r));
 	}
 
-	/** Whether snow on this block is drawn as the smooth virtual surface (vs. a model-shaped cap). */
-	public static boolean usesSurface(BlockAndTintGetter level, BlockPos pos, BlockState state) {
-		return SnowRules.profileOf(state).fullTop && !Climate.naturallySnowy(level, pos);
-	}
-
-	/** Sides (N, S, W, E) where the block's side face is open, so the snow needs a skirt there. */
-	public static boolean[] exposedSides(BlockAndTintGetter level, BlockPos pos) {
-		boolean[] e = new boolean[4];
-		Direction[] dirs = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
-		for (int i = 0; i < 4; i++) {
-			e[i] = !level.getBlockState(pos.relative(dirs[i])).isSolidRender();
-		}
-		return e;
-	}
-
 	/** Rebuilds the live layer at the exact current level (main thread). */
 	private static void rebuildLive(ClientLevel level) {
-		VERTS.clear();
-		LIGHT.clear();
 		CAPS.clear();
 		CAP_ENDS.clear();
 		liveDrawn = raw;
 		if (raw <= 0f) {
 			return;
 		}
-		float t = thickness();
 		BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
 		for (int x = liveX - LIVE_RADIUS; x <= liveX + LIVE_RADIUS; x++) {
 			for (int z = liveZ - LIVE_RADIUS; z <= liveZ + LIVE_RADIUS; z++) {
@@ -235,10 +208,9 @@ public final class VirtualSnow {
 				}
 				p.set(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) - 1, z);
 				BlockState st = level.getBlockState(p);
-				// Fences, plants and the like stand in the snow: the sheet lies on the ground below
-				// them, and blocks with a model-shaped top (fences, stairs...) get a live cap.
+				// Fences, plants and the like stand in the snow: snow lies on them and on the ground below.
 				for (int k = 0; k < 3; k++) {
-					if (!usesSurface(level, p, st) && SnowRules.virtualSurfaceAllowed(level, p, st)) {
+					if (SnowRules.virtualSurfaceAllowed(level, p, st)) {
 						liveCap(level, p.immutable(), st);
 					}
 					if (k == 2 || !SnowRules.isPhantomHost(st)) {
@@ -247,29 +219,11 @@ public final class VirtualSnow {
 					p.move(Direction.DOWN);
 					st = level.getBlockState(p);
 				}
-				if (!usesSurface(level, p, st) || !SnowRules.virtualSurfaceAllowed(level, p, st)) {
-					continue;
-				}
-				BlockPos up = p.above();
-				int light = LightCoordsUtil.pack(level.getBrightness(LightLayer.BLOCK, up), level.getBrightness(LightLayer.SKY, up));
-				int bx = x, by = p.getY(), bz = z;
-				VirtualSurface.build(x, z, raw, t, exposedSides(level, p), (pt, uv, col, nx, ny, nz) -> {
-					LIGHT.add(light);
-					orient(pt, uv, col, nx, ny, nz);
-					for (int v = 0; v < 4; v++) {
-						VERTS.add(bx + pt[v * 3]);
-						VERTS.add(by + pt[v * 3 + 1]);
-						VERTS.add(bz + pt[v * 3 + 2]);
-						VERTS.add(uv[v * 2]);
-						VERTS.add(uv[v * 2 + 1]);
-						VERTS.add(Float.intBitsToFloat(col[v]));
-					}
-				});
 			}
 		}
 	}
 
-	/** Model-shaped cap (fence, stairs...) for the live layer, shaped by the exact level. */
+	/** Flat snow on one block top for the live layer, shaped by the exact level. */
 	private static void liveCap(ClientLevel level, BlockPos pos, BlockState st) {
 		io.github.w133y.bettersnow.snow.SnowMesher.emitCap(CAPS.emitter(), level, pos, SnowRules.profileOf(st), 1f, 0f, raw, null);
 		BlockPos up = pos.above();
@@ -281,92 +235,19 @@ public final class VirtualSnow {
 		CAP_ENDS.add(pos.getZ());
 	}
 
-	/** Puts the vertices in counter-clockwise order as seen from the given outward normal. */
-	public static void orient(float[] p, float[] uv, int[] col, float nx, float ny, float nz) {
-		// Normal of triangle (0, 1, 2); vertex 3 repeats 2 for triangles.
-		float ax = p[3] - p[0], ay = p[4] - p[1], az = p[5] - p[2];
-		float bx = p[6] - p[0], by = p[7] - p[1], bz = p[8] - p[2];
-		float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
-		if (cx * cx + cy * cy + cz * cz < 1e-14f) {
-			ax = p[9] - p[0]; ay = p[10] - p[1]; az = p[11] - p[2];
-			cx = by * az - bz * ay; cy = bz * ax - bx * az; cz = bx * ay - by * ax;
-			cx = -cx; cy = -cy; cz = -cz;
-		}
-		if (cx * nx + cy * ny + cz * nz >= 0) {
-			return;
-		}
-		// Swap vertices 0 and 2 (and keep 3 equal to 2 for triangles).
-		boolean tri = p[6] == p[9] && p[7] == p[10] && p[8] == p[11];
-		swap(p, uv, col, 0, 2);
-		if (tri) {
-			for (int k = 0; k < 3; k++) p[9 + k] = p[6 + k];
-			uv[6] = uv[4];
-			uv[7] = uv[5];
-			col[3] = col[2];
-		}
-	}
-
-	private static void swap(float[] p, float[] uv, int[] col, int a, int b) {
-		for (int k = 0; k < 3; k++) {
-			float t = p[a * 3 + k];
-			p[a * 3 + k] = p[b * 3 + k];
-			p[b * 3 + k] = t;
-		}
-		for (int k = 0; k < 2; k++) {
-			float t = uv[a * 2 + k];
-			uv[a * 2 + k] = uv[b * 2 + k];
-			uv[b * 2 + k] = t;
-		}
-		int t = col[a];
-		col[a] = col[b];
-		col[b] = t;
-	}
-
 	public static void render(LevelRenderContext ctx) {
-		if ((!live && overlap <= 0) || (VERTS.isEmpty() && CAP_ENDS.isEmpty()) || SnowSprites.snow == null) {
+		if ((!live && overlap <= 0) || CAP_ENDS.isEmpty() || SnowSprites.snow == null) {
 			return;
 		}
-		TextureAtlasSprite sprite = SnowSprites.snow.sprite();
 		Vec3 cam = ctx.levelState().cameraRenderState.pos;
 		PoseStack ps = ctx.poseStack();
 		ps.pushPose();
 		ps.translate(-cam.x, -cam.y, -cam.z);
-		float[] v = VERTS.elements();
-		int quads = LIGHT.size();
-		int[] light = LIGHT.elements();
-		ctx.submitNodeCollector().submitCustomGeometry(ps, RenderTypes.cutoutMovingBlock(), (pose, buf) -> {
-			for (int q = 0; q < quads; q++) {
-				int o = q * 24;
-				float ax = v[o + 6] - v[o], ay = v[o + 7] - v[o + 1], az = v[o + 8] - v[o + 2];
-				float bx = v[o + 12] - v[o], by = v[o + 13] - v[o + 1], bz = v[o + 14] - v[o + 2];
-				float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
-				float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-				if (len < 1e-9f) {
-					continue;
-				}
-				nx /= len;
-				ny /= len;
-				nz /= len;
-				float shade = ny > 0.5f ? 1f : Math.abs(nx) > Math.abs(nz) ? 0.6f : 0.8f;
-				for (int k = 0; k < 4; k++) {
-					int b = o + k * 6;
-					int c = Float.floatToRawIntBits(v[b + 5]);
-					buf.addVertex(pose, v[b], v[b + 1], v[b + 2])
-						.setColor(ARGB.scaleRGB(c, shade))
-						.setUv(sprite.getU(v[b + 3]), sprite.getV(v[b + 4]))
-						.setLight(light[q])
-						.setNormal(pose, nx, ny, nz);
-				}
-			}
-		});
 		renderCaps(ctx, ps);
 		ps.popPose();
 	}
 
 	private static void renderCaps(LevelRenderContext ctx, PoseStack ps) {
-		if (CAP_ENDS.isEmpty()) {
-			return;
-		}
 		int[] ends = CAP_ENDS.toIntArray();
 		ctx.submitNodeCollector().submitCustomGeometry(ps, RenderTypes.cutoutMovingBlock(), (pose, buf) -> {
 			int[] idx = {0};
@@ -451,8 +332,6 @@ public final class VirtualSnow {
 		baked = 0f;
 		liveDrawn = -1f;
 		live = false;
-		VERTS.clear();
-		LIGHT.clear();
 		CAPS.clear();
 		CAP_ENDS.clear();
 	}

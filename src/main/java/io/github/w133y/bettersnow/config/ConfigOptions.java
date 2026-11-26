@@ -48,10 +48,6 @@ public final class ConfigOptions {
 		}
 	}
 
-	private static IntFunction<Component> px10() {
-		return v -> Component.literal(String.format("%.1f px", v / 10f));
-	}
-
 	private static IntFunction<Component> percent() {
 		return v -> Component.literal(v + "%");
 	}
@@ -70,8 +66,6 @@ public final class ConfigOptions {
 		new Bool("fringe", Group.SNOW, true, c -> c.fringe, (c, v) -> c.fringe = v),
 		new Bool("phantom_snow", Group.SNOW, true, c -> c.phantomSnow, (c, v) -> c.phantomSnow = v),
 		new Choice<>("phantom_mode", Group.SNOW, true, BetterSnowConfig.PhantomMode.class, c -> c.phantomMode, (c, v) -> c.phantomMode = v),
-		new Int("cap_thickness", Group.SNOW, true, 5, 40, 1, c -> Math.round(c.capThickness * 10), (c, v) -> c.capThickness = v / 10f, px10()),
-		new Int("cap_roughness", Group.SNOW, true, 0, 100, 5, c -> Math.round(c.capRoughness * 100), (c, v) -> c.capRoughness = v / 100f, percent()),
 		new Bool("cap_gaps", Group.SNOW, true, c -> c.capGaps, (c, v) -> c.capGaps = v),
 		new Bool("footprints", Group.SNOW, false, c -> c.footprints, (c, v) -> c.footprints = v),
 		// Animations

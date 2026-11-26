@@ -13,7 +13,6 @@ import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
@@ -31,7 +30,7 @@ public final class SnowyModel extends WrapperBlockStateModel {
 
 	/** Snow cap generated on the model's top surfaces. */
 	public static final int CAP = 1;
-	/** Phantom snow layer at the block's base. */
+	/** Flat snow inside a host standing among real snow layers, level with them. */
 	public static final int PHANTOM = 2;
 	/** Real or phantom snow lies on top: fringe on the sides, snowy grass variant. */
 	public static final int SNOW_ABOVE = 4;
@@ -67,7 +66,7 @@ public final class SnowyModel extends WrapperBlockStateModel {
 			return SELF;
 		}
 		int f = 0;
-		if (SnowRules.phantomAt(level, pos, state)) {
+		if (SnowRules.phantomAt(level, pos, state) && SnowRules.phantomHeight(level, pos) > 0f) {
 			f |= PHANTOM;
 		}
 		boolean above = SnowRules.snowAbove(level, pos);
@@ -135,13 +134,13 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		}
 
 		TopProfile profile = TopProfile.of(baseState, base);
-		// Virtual snow on a full top is a smooth thin sheet: no model-shaped cap, no fringe.
-		boolean surface = (f & CAP) != 0 && VirtualSnow.usesSurface(level, pos, baseState);
 		// Virtual snow is a fresh dusting: it never hangs down the sides as a fringe.
-		boolean virtualCap = (f & CAP) != 0 && !Climate.naturallySnowy(level, pos);
+		boolean virtualCap = (f & CAP) != 0 && !Climate.naturallySnowy(level, pos) && !SnowRules.groundUnderPhantom(level, pos);
 		boolean fringe = cfg.fringe && profile.any && ((f & SNOW_ABOVE) != 0 || (f & CAP) != 0 && !virtualCap);
 		// Near the player, virtual snow is drawn live while it changes (see VirtualSnow).
 		boolean liveHere = withBlock && virtualCap && VirtualSnow.isLive(pos.getX(), pos.getZ());
+		// Snow is painted into the block's own top faces, except for randomly offset models.
+		boolean paint = withBlock && (f & CAP) != 0 && !liveHere && !state.hasOffsetFunction();
 		boolean needBase = withBlock || fringe;
 		Fringe.Collector col = null;
 		if (needBase) {
@@ -157,7 +156,13 @@ public final class SnowyModel extends WrapperBlockStateModel {
 			if (tint) {
 				emitter.pushTransform(Frost.tinter(level, pos, baseState, f));
 			}
+			if (paint) {
+				SnowMesher.captureTops(emitter);
+			}
 			base.emitQuads(emitter, level, pos, baseState, random, cullTest);
+			if (paint) {
+				emitter.popTransform();
+			}
 			if (tint) {
 				emitter.popTransform();
 			}
@@ -165,32 +170,30 @@ public final class SnowyModel extends WrapperBlockStateModel {
 				emitter.popTransform();
 			}
 		}
-
-		// Plants are randomly offset by the renderer; snow on the ground must not move with them.
-		Vec3 off = withBlock && state.hasOffsetFunction() ? state.getOffset(pos) : Vec3.ZERO;
-		boolean shift = off.lengthSqr() > 0;
-		if (shift) {
-			float ox = (float) -off.x, oy = (float) -off.y, oz = (float) -off.z;
-			emitter.pushTransform(q -> {
-				q.translate(ox, oy, oz);
-				return true;
-			});
+		if (paint) {
+			SnowMesher.emitTops(emitter, level, pos, profile);
 		}
-		if ((f & PHANTOM) != 0) {
-			BlockState layer = Blocks.SNOW.defaultBlockState();
-			SnowRules.modelOf(layer).emitQuads(emitter, level, pos, layer, random, cullTest);
-		}
-		if ((f & CAP) != 0) {
-			if (liveHere) {
-				// drawn by the live layer
-			} else if (!surface) {
-				SnowMesher.emitCap(emitter, level, pos, profile);
-			} else {
-				SnowMesher.emitVirtualSurface(emitter, level, pos, VirtualSnow.amount());
+		boolean lifted = (f & CAP) != 0 && !liveHere && !paint;
+		if (lifted || (f & PHANTOM) != 0) {
+			// Plants are randomly offset by the renderer; snow on them must not move with them.
+			Vec3 off = withBlock && state.hasOffsetFunction() ? state.getOffset(pos) : Vec3.ZERO;
+			boolean shift = off.lengthSqr() > 0;
+			if (shift) {
+				float ox = (float) -off.x, oy = (float) -off.y, oz = (float) -off.z;
+				emitter.pushTransform(q -> {
+					q.translate(ox, oy, oz);
+					return true;
+				});
 			}
-		}
-		if (shift) {
-			emitter.popTransform();
+			if ((f & PHANTOM) != 0) {
+				SnowMesher.emitPlane(emitter, SnowRules.phantomHeight(level, pos));
+			}
+			if (lifted) {
+				SnowMesher.emitCap(emitter, level, pos, profile, 1f, 0f, -1f, null);
+			}
+			if (shift) {
+				emitter.popTransform();
+			}
 		}
 		if (fringe) {
 			Fringe.emit(emitter, col, pos, profile, (f & CAP) == 0, (f & WHITE) != 0 ? SnowSprites.leaves : SnowSprites.fringe);

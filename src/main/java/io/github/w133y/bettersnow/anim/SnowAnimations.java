@@ -201,12 +201,13 @@ public final class SnowAnimations {
 						release(q, cur.mask);
 					}
 					int grown = fNew & ~fOld;
-					// Phantom snow replacing a cap that was already on the ground below is not new snow.
-					if ((grown & SnowyModel.PHANTOM) != 0) {
-						BlockPos down = q.below();
-						if ((SnowyModel.computeFlags(before, down, before.getBlockState(down)) & SnowyModel.CAP) != 0) {
-							grown &= ~SnowyModel.PHANTOM;
-						}
+					// A snow layer replaced by a fence or plant: the snow was already there, at the
+					// ground and at the layer's height, so nothing new grows in.
+					if ((fOld & SnowyModel.SNOW_ABOVE) != 0) {
+						grown &= ~SnowyModel.CAP;
+					}
+					if (oldState.is(Blocks.SNOW)) {
+						grown &= ~SnowyModel.PHANTOM;
 					}
 					int gone = fOld & ~fNew;
 					// A cap replaced by real snow on top is not a melt, and snow buried under a newly
@@ -310,7 +311,7 @@ public final class SnowAnimations {
 			return null;
 		}
 		BetterSnowConfig cfg = BetterSnowConfig.get();
-		boolean cap = (mask & SnowyModel.CAP) != 0 && !VirtualSnow.usesSurface(source, pos, state);
+		boolean cap = (mask & SnowyModel.CAP) != 0;
 		int rest = cap ? mask & ~SnowyModel.CAP : mask;
 		MutableMesh mesh = rest != 0 ? snapshot(source, pos, state, rest) : null;
 		if (mesh == null && !cap) {
@@ -381,8 +382,8 @@ public final class SnowAnimations {
 			float top = SnowRules.profileOf(state).maxHeight;
 			return Float.isNaN(top) ? minY : top;
 		}
-		if ((mask & SnowyModel.ICICLES) != 0 && (mask & SnowyModel.PHANTOM) == 0) {
-			return 0f;
+		if ((mask & (SnowyModel.ICICLES | SnowyModel.PHANTOM)) != 0) {
+			return 0f; // icicles hang down from the top; snow inside a host rises from the ground
 		}
 		return minY;
 	}

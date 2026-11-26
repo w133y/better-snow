@@ -29,10 +29,6 @@ public final class BetterSnowConfig {
 	public boolean fringe = true;
 	public boolean phantomSnow = true;
 	public PhantomMode phantomMode = PhantomMode.PREFER_SNOW;
-	/** Average cap thickness in pixels (1/16 block). */
-	public float capThickness = 2.0f;
-	/** 0 = perfectly flat, 1 = very lumpy. */
-	public float capRoughness = 0.6f;
 	/** Allow small breaks in caps on thin parts (rails, wall tops). */
 	public boolean capGaps = true;
 	public boolean whiteLeaves = true;
@@ -112,8 +108,6 @@ public final class BetterSnowConfig {
 	private BetterSnowConfig sanitized() {
 		if (phantomMode == null) phantomMode = PhantomMode.PREFER_SNOW;
 		if (preset == null) preset = Preset.CUSTOM;
-		capThickness = clamp(capThickness, 0.5f, 4f);
-		capRoughness = clamp(capRoughness, 0f, 1f);
 		animationSpeed = clamp(animationSpeed, 0.25f, 4f);
 		growTicks = Math.clamp(growTicks, 5, 200);
 		meltTicks = Math.clamp(meltTicks, 5, 200);

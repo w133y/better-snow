@@ -106,7 +106,8 @@ public final class SnowRules {
 	}
 
 	/**
-	 * Better Snow Coverage style: a host block surrounded by snow shows a snow layer at its base.
+	 * Better Snow Coverage style: a host block surrounded by snow stands in snow (the ground below it
+	 * gets flat snow, see {@link #groundUnderPhantom}).
 	 */
 	public static boolean phantomAt(BlockAndTintGetter level, BlockPos pos, BlockState state) {
 		BetterSnowConfig cfg = BetterSnowConfig.get();
@@ -141,14 +142,36 @@ public final class SnowRules {
 		return ok && supportsSnow(level, pos.below());
 	}
 
-	/** Real snow, or phantom snow, sits directly on top of this position. */
-	public static boolean snowAbove(BlockAndTintGetter level, BlockPos pos) {
-		BlockPos up = pos.above();
-		BlockState above = level.getBlockState(up);
-		if (isSnowLayer(above) || above.is(Blocks.SNOW_BLOCK) || above.is(Blocks.POWDER_SNOW)) {
-			return true;
+	/**
+	 * Height of the real snow layers around a host standing in snow (the lowest of them), or 0
+	 * when there are none. The flat snow inside the host lies at this height, so the snow
+	 * surface has no dip at every plant and fence post.
+	 */
+	public static float phantomHeight(BlockAndTintGetter level, BlockPos pos) {
+		float h = Float.MAX_VALUE;
+		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+		for (Direction d : Direction.Plane.HORIZONTAL) {
+			BlockState n = level.getBlockState(m.setWithOffset(pos, d));
+			if (n.is(Blocks.SNOW) && n.getValue(SnowLayerBlock.LAYERS) < 8) {
+				h = Math.min(h, n.getValue(SnowLayerBlock.LAYERS) * 2f / 16f);
+			}
 		}
-		return phantomAt(level, up, above);
+		return h == Float.MAX_VALUE ? 0f : h;
+	}
+
+	/** Real snow sits directly on top of this position. */
+	public static boolean snowAbove(BlockAndTintGetter level, BlockPos pos) {
+		BlockState above = level.getBlockState(pos.above());
+		return isSnowLayer(above) || above.is(Blocks.SNOW_BLOCK) || above.is(Blocks.POWDER_SNOW);
+	}
+
+	/**
+	 * A plant, fence or similar host stands on this block in snow (see {@link #phantomAt}): the
+	 * ground under it is snowy, drawn as flat snow on this block's top.
+	 */
+	public static boolean groundUnderPhantom(BlockAndTintGetter level, BlockPos pos) {
+		BlockPos up = pos.above();
+		return phantomAt(level, up, level.getBlockState(up));
 	}
 
 	/** Leaves with snow on them turn white on top, fading to green underneath. */
@@ -158,7 +181,7 @@ public final class SnowRules {
 
 	/** Whether a cap belongs here at all (ignoring animation). */
 	public static boolean capEligible(BlockAndTintGetter level, BlockPos pos, BlockState state) {
-		return capPlace(level, pos, state) && Climate.snowyAt(level, pos);
+		return capPlace(level, pos, state) && (Climate.snowyAt(level, pos) || groundUnderPhantom(level, pos));
 	}
 
 	/** Place checks for virtual snow drawn live (the climate check is done by the caller). */
@@ -174,11 +197,16 @@ public final class SnowRules {
 		BlockPos up = pos.above();
 		BlockState above = level.getBlockState(up);
 		if (!above.isAir()) {
-			// Virtual snow is one smooth sheet that runs under plants and fences; natural snow
-			// shows a phantom layer inside those blocks instead.
-			if (!isPhantomHost(above) || Climate.naturallySnowy(level, pos)) {
+			// Snow lies on the ground under plants and fences: in snow (natural or around real
+			// layers) and under virtual snowfall alike.
+			if (!isPhantomHost(above)) {
 				return false;
 			}
+			boolean virtual = !Climate.naturallySnowy(level, pos) && skyExposed(level, up.above());
+			if (!virtual && !groundUnderPhantom(level, pos)) {
+				return false;
+			}
+			return profileOf(state).any;
 		}
 		return skyExposed(level, up) && profileOf(state).any;
 	}

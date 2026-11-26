@@ -7,8 +7,7 @@ import io.github.w133y.bettersnow.snow.SnowMesher;
 import io.github.w133y.bettersnow.snow.SnowRules;
 import io.github.w133y.bettersnow.snow.SnowSprites;
 import io.github.w133y.bettersnow.snow.SnowyModel;
-import io.github.w133y.bettersnow.virtual.VirtualSnow;
-import io.github.w133y.bettersnow.virtual.VirtualSurface;
+import io.github.w133y.bettersnow.snow.TopProfile;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.minecraft.client.Minecraft;
@@ -177,7 +176,7 @@ public final class Footprints {
 		}
 		if (!fs.isAir()) {
 			if (SnowRules.isPhantomHost(fs) && SnowRules.phantomAt(level, feet, fs)) {
-				return feet.getY() + 2f / 16f;
+				return feet.getY() + SnowRules.phantomHeight(level, feet);
 			}
 			return Float.NaN;
 		}
@@ -186,16 +185,12 @@ public final class Footprints {
 		if (bs.is(Blocks.SNOW_BLOCK) || bs.is(Blocks.POWDER_SNOW)) {
 			return below.getY() + 1f;
 		}
-		if (!SnowRules.profileOf(bs).fullTop || (SnowyModel.computeFlags(level, below, bs) & SnowyModel.CAP) == 0) {
+		TopProfile profile = SnowRules.profileOf(bs);
+		if (!profile.fullTop || (SnowyModel.computeFlags(level, below, bs) & SnowyModel.CAP) == 0) {
 			return Float.NaN;
 		}
-		if (VirtualSnow.usesSurface(level, below, bs)) {
-			int px = (int) Math.floor((x - below.getX()) * 16), pz = (int) Math.floor((z - below.getZ()) * 16);
-			float h = VirtualSurface.heightAt(below.getX(), below.getZ(), Math.clamp(px, 0, 15), Math.clamp(pz, 0, 15),
-				VirtualSnow.drawnLevel(below.getX(), below.getZ()), VirtualSnow.thickness());
-			return Float.isNaN(h) ? Float.NaN : below.getY() + h;
-		}
-		return below.getY() + 1f + SnowMesher.flatCapHeight();
+		int px = (int) Math.floor((x - below.getX()) * 16), pz = (int) Math.floor((z - below.getZ()) * 16);
+		return SnowMesher.coveredAt(level, below, profile, px, pz) ? below.getY() + 1f : Float.NaN;
 	}
 
 	public static void render(LevelRenderContext ctx) {
@@ -232,7 +227,8 @@ public final class Footprints {
 				double yaw = Math.round(p.yaw() / (Math.PI / 4)) * (Math.PI / 4);
 				float fx = (float) Math.cos(yaw), fz = (float) Math.sin(yaw);
 				float rx = -fz, rz = fx;
-				float y = (float) p.y() + 0.0035f;
+				// Above the live snow layers too (they lie 1/256 above the face).
+					float y = (float) p.y() + 0.006f;
 				int a = Math.round(alpha * 255f) << 24 | 0xFFFFFF;
 				float[][] c = {{-0.5f, 0.5f, 0f, 0f}, {-0.5f, -0.5f, 0f, 1f}, {0.5f, -0.5f, 1f, 1f}, {0.5f, 0.5f, 1f, 0f}};
 				for (float[] k : c) {
