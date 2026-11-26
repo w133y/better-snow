@@ -1,0 +1,7 @@
+{
+	"required": true,
+	"package": "io.github.w133y.bettersnow.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["ClientLevelMixin", "ClientLevelWeatherMixin"],
+	"injectors": { "defaultRequire": 1 }
+}

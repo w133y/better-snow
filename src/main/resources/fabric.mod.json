@@ -1,0 +1,40 @@
+{
+	"schemaVersion": 1,
+	"id": "bettersnow",
+	"version": "${version}",
+	"name": "Better Snow",
+	"description": "Client-side snow overhaul: snow that follows block models, caps, animations, frost, icicles and virtual snowfall. Virtual snow exists only on your screen.",
+	"authors": [
+		"w1z4r_d"
+	],
+	"contact": {
+		"sources": "https://github.com/w133y/better-snow"
+	},
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"io.github.w133y.bettersnow.BetterSnow"
+		],
+		"modmenu": [
+			"io.github.w133y.bettersnow.compat.ModMenuIntegration"
+		],
+		"sodium:config_api_user": [
+			"io.github.w133y.bettersnow.compat.SodiumIntegration"
+		]
+	},
+	"mixins": [
+		"bettersnow.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	},
+	"suggests": {
+		"sodium": "*",
+		"modmenu": "*"
+	},
+	"icon": "assets/bettersnow/icon.png"
+}

@@ -1,0 +1,80 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+version = project.mod_version
+group = project.maven_group
+base { archivesName = project.archives_base_name }
+
+repositories {
+	maven { name = 'Modrinth'; url = 'https://api.modrinth.com/maven' }
+}
+
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'bettersnow-gametest'
+		eula = true
+		enableGameTests = false
+		enableClientGameTests = true
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	compileOnly "maven.modrinth:sodium:${project.sodium_version}"
+	compileOnly "maven.modrinth:modmenu:${project.modmenu_version}"
+
+	// Optional mods in the dev/test runtime (-PwithSodium=false to test vanilla rendering).
+	if (project.findProperty('withSodium') != 'false') {
+		// Iris pins its Sodium version, so shader runs use the one it requires.
+		runtimeOnly "maven.modrinth:sodium:${project.findProperty('withIris') ? project.sodium_for_iris : project.sodium_version}"
+	}
+	runtimeOnly "maven.modrinth:modmenu:${project.modmenu_version}"
+	// -PwithIris=<shader pack zip in tools/shaderpacks> runs the game tests with Iris and that pack.
+	if (project.findProperty('withIris')) {
+		runtimeOnly "maven.modrinth:iris:${project.iris_version}"
+	}
+}
+
+processResources {
+	def version = project.version
+	inputs.property 'version', version
+	filesMatching('fabric.mod.json') { expand 'version': version }
+}
+
+tasks.withType(JavaCompile).configureEach { it.options.release = 25 }
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
+// Pure-logic self-checks (no game needed): run with `gradlew check`.
+tasks.register('coreCheck', JavaExec) {
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'io.github.w133y.bettersnow.core.SnowFieldTest'
+}
+tasks.named('check') { dependsOn 'coreCheck' }
+// The self-checks are plain main() programs run by coreCheck, not JUnit tests.
+tasks.named('test') { failOnNoDiscoveredTests = false }
+
+// Put the chosen shader pack and an Iris config into the game-test run directory.
+tasks.named('runClientGameTest') {
+	def pack = project.findProperty('withIris')
+	def runDir = file('build/run/clientGameTest')
+	def packs = file('tools/shaderpacks')
+	doFirst {
+		file("${runDir}/config").mkdirs()
+		def irisCfg = file("${runDir}/config/iris.properties")
+		if (pack) {
+			copy { from packs; include pack; into "${runDir}/shaderpacks" }
+			irisCfg.text = "enableShaders=true" + System.lineSeparator() + "shaderPack=${pack}" + System.lineSeparator()
+		} else if (irisCfg.exists()) {
+			irisCfg.delete()
+		}
+	}
+}

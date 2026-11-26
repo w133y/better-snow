@@ -1,0 +1,11 @@
+{
+	"schemaVersion": 1,
+	"id": "bettersnow-gametest",
+	"version": "1.0.0",
+	"name": "Better Snow Gametest",
+	"environment": "*",
+	"entrypoints": {
+		"fabric-client-gametest": ["io.github.w133y.bettersnow.test.SnowSceneTest"]
+	},
+	"depends": { "bettersnow": "*" }
+}

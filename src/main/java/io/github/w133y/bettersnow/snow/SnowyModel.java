@@ -1,0 +1,213 @@
+package io.github.w133y.bettersnow.snow;
+
+import io.github.w133y.bettersnow.anim.SnowAnimations;
+import io.github.w133y.bettersnow.config.BetterSnowConfig;
+import io.github.w133y.bettersnow.decor.Frost;
+import io.github.w133y.bettersnow.decor.Icicles;
+import io.github.w133y.bettersnow.virtual.VirtualSnow;
+import net.fabricmc.fabric.api.client.model.loading.v1.wrapper.WrapperBlockStateModel;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.renderer.chunk.RenderSectionRegion;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
+
+import java.util.function.Predicate;
+
+/**
+ * Wraps every block model and adds snow geometry derived from the model's own quads when the
+ * block is in a snowy spot. Outside chunk meshing (entities, item-like rendering) it is a
+ * transparent pass-through.
+ */
+public final class SnowyModel extends WrapperBlockStateModel {
+	private static final String SODIUM_SLICE = "net.caffeinemc.mods.sodium.client.world.LevelSlice";
+
+	/** Snow cap generated on the model's top surfaces. */
+	public static final int CAP = 1;
+	/** Phantom snow layer at the block's base. */
+	public static final int PHANTOM = 2;
+	/** Real or phantom snow lies on top: fringe on the sides, snowy grass variant. */
+	public static final int SNOW_ABOVE = 4;
+	/** The block itself is real snow (a layer appearing or melting away). */
+	public static final int SELF = 8;
+	/** Frost tint on plants / frost overlay on grass tops. */
+	public static final int FROST = 16;
+	/** Whitened leaves. */
+	public static final int WHITE = 32;
+	/** Icicles hanging under the block. */
+	public static final int ICICLES = 64;
+	/** Decorations that grow/melt with animations. */
+	public static final int ANIMATED = CAP | PHANTOM | SNOW_ABOVE | SELF | ICICLES;
+
+	public SnowyModel(BlockStateModel wrapped) {
+		super(wrapped);
+	}
+
+	public static BlockStateModel unwrap(BlockStateModel m) {
+		return m instanceof SnowyModel s ? s.wrapped : m;
+	}
+
+	private static boolean isChunkMeshing(BlockAndTintGetter level) {
+		return level instanceof RenderSectionRegion || level.getClass().getName().equals(SODIUM_SLICE);
+	}
+
+	/** Every snow decoration that belongs at this position, ignoring animations. */
+	public static int computeFlags(BlockAndTintGetter level, BlockPos pos, BlockState state) {
+		if (state.isAir()) {
+			return 0;
+		}
+		if (SnowRules.isSnowMaterial(state)) {
+			return SELF;
+		}
+		int f = 0;
+		if (SnowRules.phantomAt(level, pos, state)) {
+			f |= PHANTOM;
+		}
+		boolean above = SnowRules.snowAbove(level, pos);
+		if (above) {
+			f |= SNOW_ABOVE;
+		} else if (SnowRules.capEligible(level, pos, state)) {
+			f |= CAP;
+		}
+		if (SnowRules.whiteLeaves(state, above || (f & CAP) != 0)) {
+			f |= WHITE;
+		}
+		if ((f & (CAP | SNOW_ABOVE | PHANTOM)) == 0 && Frost.applies(level, pos, state)) {
+			f |= FROST;
+		}
+		if (Icicles.at(level, pos, state, (f & (CAP | SNOW_ABOVE)) != 0)) {
+			f |= ICICLES;
+		}
+		return f;
+	}
+
+	@Override
+	public void emitQuads(QuadEmitter emitter, BlockAndTintGetter level, BlockPos pos, BlockState state, RandomSource random, Predicate<@Nullable Direction> cullTest) {
+		if (!isChunkMeshing(level)) {
+			wrapped.emitQuads(emitter, level, pos, state, random, cullTest);
+			return;
+		}
+		BlockState shown = SnowAnimations.overrideState(pos);
+		if (shown != null && shown.getBlock() == state.getBlock()) {
+			// Keep the old look (e.g. non-snowy grass) until the snow growing over it has settled.
+			SnowRules.modelOf(shown).emitQuads(emitter, level, pos, shown, random, cullTest);
+			return;
+		}
+		int f = computeFlags(level, pos, state) & ~SnowAnimations.hiddenMask(pos);
+		if ((f & SELF) == 0 && SnowRules.isSnowMaterial(state)) {
+			return; // a snow layer that is still growing in on the dynamic layer
+		}
+		if (f == 0 || f == SELF) {
+			wrapped.emitQuads(emitter, level, pos, state, random, cullTest);
+			return;
+		}
+		emit(emitter, level, pos, state, random, cullTest, f, true);
+	}
+
+	/**
+	 * Emits the block (when {@code withBlock}) plus the snow decorations in {@code f}.
+	 * With {@code withBlock == false} only the decorations are output; animations use this to
+	 * snapshot what they need to draw.
+	 */
+	public static void emit(QuadEmitter emitter, BlockAndTintGetter level, BlockPos pos, BlockState state, RandomSource random,
+			Predicate<@Nullable Direction> cullTest, int f, boolean withBlock) {
+		BetterSnowConfig cfg = BetterSnowConfig.get();
+		BlockState baseState = state;
+		if ((f & SNOW_ABOVE) != 0 && state.hasProperty(BlockStateProperties.SNOWY) && !state.getValue(BlockStateProperties.SNOWY)) {
+			// Phantom snow on top of a grass/podzol/mycelium block should show its snowy sides.
+			baseState = state.setValue(BlockStateProperties.SNOWY, true);
+		}
+		BlockStateModel base = SnowRules.modelOf(baseState);
+		if ((f & SELF) != 0) {
+			if (withBlock) {
+				base.emitQuads(emitter, level, pos, baseState, random, cullTest);
+			} else {
+				base.emitQuads(emitter, level, pos, baseState, random, d -> false);
+			}
+			return;
+		}
+
+		TopProfile profile = TopProfile.of(baseState, base);
+		// Virtual snow on a full top is a smooth thin sheet: no model-shaped cap, no fringe.
+		boolean surface = (f & CAP) != 0 && VirtualSnow.usesSurface(level, pos, baseState);
+		// Virtual snow is a fresh dusting: it never hangs down the sides as a fringe.
+		boolean virtualCap = (f & CAP) != 0 && !Climate.naturallySnowy(level, pos);
+		boolean fringe = cfg.fringe && profile.any && ((f & SNOW_ABOVE) != 0 || (f & CAP) != 0 && !virtualCap);
+		// Near the player, virtual snow is drawn live while it changes (see VirtualSnow).
+		boolean liveHere = withBlock && virtualCap && VirtualSnow.isLive(pos.getX(), pos.getZ());
+		boolean needBase = withBlock || fringe;
+		Fringe.Collector col = null;
+		if (needBase) {
+			if (fringe) {
+				col = Fringe.collector();
+				col.passThrough = withBlock;
+				emitter.pushTransform(col);
+			} else if (!withBlock) {
+				emitter.pushTransform(q -> false);
+			}
+			// Leaves under snow get snow clumps (the overlay, which animates), not a tint that would flip.
+			boolean tint = withBlock && (f & FROST) != 0;
+			if (tint) {
+				emitter.pushTransform(Frost.tinter(level, pos, baseState, f));
+			}
+			base.emitQuads(emitter, level, pos, baseState, random, cullTest);
+			if (tint) {
+				emitter.popTransform();
+			}
+			if (fringe || !withBlock) {
+				emitter.popTransform();
+			}
+		}
+
+		// Plants are randomly offset by the renderer; snow on the ground must not move with them.
+		Vec3 off = withBlock && state.hasOffsetFunction() ? state.getOffset(pos) : Vec3.ZERO;
+		boolean shift = off.lengthSqr() > 0;
+		if (shift) {
+			float ox = (float) -off.x, oy = (float) -off.y, oz = (float) -off.z;
+			emitter.pushTransform(q -> {
+				q.translate(ox, oy, oz);
+				return true;
+			});
+		}
+		if ((f & PHANTOM) != 0) {
+			BlockState layer = Blocks.SNOW.defaultBlockState();
+			SnowRules.modelOf(layer).emitQuads(emitter, level, pos, layer, random, cullTest);
+		}
+		if ((f & CAP) != 0) {
+			if (liveHere) {
+				// drawn by the live layer
+			} else if (!surface) {
+				SnowMesher.emitCap(emitter, level, pos, profile);
+			} else {
+				SnowMesher.emitVirtualSurface(emitter, level, pos, VirtualSnow.amount());
+			}
+		}
+		if (shift) {
+			emitter.popTransform();
+		}
+		if (fringe) {
+			Fringe.emit(emitter, col, pos, profile, (f & CAP) == 0, (f & WHITE) != 0 ? SnowSprites.leaves : SnowSprites.fringe);
+		}
+		if (withBlock && (f & FROST) != 0) {
+			Frost.emitOverlay(emitter, level, pos, baseState, profile);
+		}
+		if ((f & ICICLES) != 0) {
+			Icicles.emit(emitter, level, pos, baseState);
+		}
+	}
+
+	@Override
+	public @Nullable Object createGeometryKey(BlockAndTintGetter level, BlockPos pos, BlockState state, RandomSource random) {
+		if (isChunkMeshing(level) && computeFlags(level, pos, state) != 0) {
+			return null;
+		}
+		return wrapped.createGeometryKey(level, pos, state, random);
+	}
+}
