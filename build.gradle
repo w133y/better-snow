@@ -79,6 +79,9 @@ tasks.named('runClientGameTest') {
 	// -Pdemo plays a slow guided tour instead of taking screenshots.
 	if (project.findProperty('demo')) jvmArgs '-Dbettersnow.demo=true'
 	if (project.findProperty('terrain')) jvmArgs '-Dbettersnow.terrain=true'
+	// -Pgif=true (or -Pgif=winter,settle,snowfall) shoots frame sequences for the mod page;
+	// tools/make_gifs.py makes GIFs of them.
+	if (project.findProperty('gif')) jvmArgs "-Dbettersnow.gif=${project.findProperty('gif')}"
 	if (project.findProperty('profile')) {
 		jvmArgs '-Dbettersnow.profile=true'
 		// A JFR recording for `jfr print --events jdk.ExecutionSample build/profile.jfr`.

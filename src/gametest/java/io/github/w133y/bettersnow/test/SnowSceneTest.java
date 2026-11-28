@@ -31,6 +31,10 @@ public class SnowSceneTest implements FabricClientGameTest {
 			mapRun(context, System.getProperty("bettersnow.map"));
 			return;
 		}
+		if (System.getProperty("bettersnow.gif") != null) {
+			gifRun(context);
+			return;
+		}
 		if (Boolean.getBoolean("bettersnow.terrain")) {
 			terrainOnly(context);
 			return;
@@ -636,6 +640,243 @@ public class SnowSceneTest implements FabricClientGameTest {
 			}
 		}
 		return null;
+	}
+
+	// --- frame sequences for the mod page (-Pgif) ------------------------------------------
+
+	private static final String GIF_SEED = "1209";
+
+	/**
+	 * Frame sequences for the mod page (-Pgif, best with -PwithIris=<shader pack>): a normal world,
+	 * a plains village under virtual snowfall, a snowy village from all sides and snow settling on
+	 * freshly placed blocks. Frames are gif_<scene>_NNN.png; tools/make_gifs.py makes the GIFs.
+	 */
+	private static void gifRun(ClientGameTestContext context) {
+		context.runOnClient(mc -> {
+			if (!mc.gui.hud.isHidden()) mc.gui.hud.toggle();
+			mc.options.renderDistance().set(8);
+		});
+		try (TestSingleplayerContext sp = context.worldBuilder().adjustSettings(ui -> {
+			var presets = ui.getSettings().worldgenLoadContext().lookupOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET);
+			ui.setWorldType(new net.minecraft.client.gui.screens.worldselection.WorldCreationUiState.WorldTypeEntry(
+				presets.getOrThrow(net.minecraft.world.level.levelgen.presets.WorldPresets.NORMAL)));
+			ui.setSeed(GIF_SEED);
+			ui.setGenerateStructures(true);
+		}).create()) {
+			TestServerContext s = sp.getServer();
+			cmd(s, "gamemode spectator @a");
+			// No random ticks: vanilla would melt the snow layers next to the lantern mid-shot.
+			cmd(s, "gamerule random_tick_speed 0");
+			cmd(s, "time set 2500");
+			cmd(s, "weather clear");
+			int[] plains = s.computeOnServer(server -> village(server, net.minecraft.world.level.levelgen.structure.BuiltinStructures.VILLAGE_PLAINS));
+			int[] snowy = s.computeOnServer(server -> village(server, net.minecraft.world.level.levelgen.structure.BuiltinStructures.VILLAGE_SNOWY));
+			System.out.println("[bettersnow-test] gif villages: plains " + java.util.Arrays.toString(plains) + ", snowy " + java.util.Arrays.toString(snowy));
+			// -Pgif=true shoots every scene, -Pgif=winter,settle only those.
+			String only = System.getProperty("bettersnow.gif");
+			java.util.function.Predicate<String> want = n -> only.equals("true") || java.util.List.of(only.split(",")).contains(n);
+			if (want.test("winter")) gifWinter(context, sp, s, snowy);
+			if (want.test("settle")) gifSettle(context, sp, s, snowy);
+			if (want.test("snowfall")) gifSnowfall(context, sp, s, plains);
+		}
+	}
+
+	/** The nearest village of a kind: {x, ground y, z} of its centre. */
+	private static int[] village(net.minecraft.server.MinecraftServer server,
+			net.minecraft.resources.ResourceKey<net.minecraft.world.level.levelgen.structure.Structure> kind) {
+		net.minecraft.server.level.ServerLevel level = server.overworld();
+		var structures = level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.STRUCTURE);
+		var found = level.getChunkSource().getGenerator().findNearestMapStructure(level,
+			net.minecraft.core.HolderSet.direct(structures.getOrThrow(kind)), net.minecraft.core.BlockPos.ZERO, 100, false);
+		if (found == null) {
+			throw new AssertionError("no " + kind.identifier() + " near spawn for seed " + GIF_SEED);
+		}
+		net.minecraft.core.BlockPos p = found.getFirst();
+		return new int[]{p.getX(), height(level, net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p.getX(), p.getZ()), p.getZ()};
+	}
+
+	/** Height of a column, generating its chunk first (an ungenerated column would read as the world bottom). */
+	private static int height(net.minecraft.server.level.ServerLevel level, net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) {
+		level.getChunk(x >> 4, z >> 4);
+		return level.getHeight(type, x, z);
+	}
+
+	/** A "x y z yaw pitch" pose at (px, py, pz) looking at (tx, ty, tz). */
+	private static String look(double px, double py, double pz, double tx, double ty, double tz) {
+		double dx = tx - px, dy = ty - py, dz = tz - pz;
+		double yaw = Math.toDegrees(Math.atan2(-dx, dz)), pitch = Math.toDegrees(Math.atan2(-dy, Math.sqrt(dx * dx + dz * dz)));
+		return px + " " + py + " " + pz + " " + yaw + " " + pitch;
+	}
+
+	/** Teleports and waits until the chunks around are generated and drawn. */
+	private static void arrive(ClientGameTestContext context, TestSingleplayerContext sp, TestServerContext s, String pose) {
+		cmd(s, "tp @p " + pose);
+		// The world generates while ticks run; then one wait for the chunks to be drawn (in a normal
+		// world some far chunk is always missing, so that wait may end on its timeout: never loop it).
+		context.waitTicks(200);
+		settle(context, sp);
+		context.waitTicks(20);
+	}
+
+	private static void frame(ClientGameTestContext context, String scene, int i) {
+		context.takeScreenshot(TestScreenshotOptions.of(String.format("gif_%s_%03d", scene, i)).withSize(1280, 720).disableCounterPrefix());
+	}
+
+	/** A snowy village from every side: the camera circles it once. */
+	private static void gifWinter(ClientGameTestContext context, TestSingleplayerContext sp, TestServerContext s, int[] v) {
+		double r = 30, h = 17;
+		arrive(context, sp, s, look(v[0], v[1] + h, v[2] + r, v[0], v[1], v[2]));
+		for (int i = 0; i < 72; i++) {
+			double a = Math.toRadians(i * 5);
+			cmd(s, "tp @p " + look(v[0] + Math.sin(a) * r, v[1] + h, v[2] + Math.cos(a) * r, v[0], v[1] + 2, v[2]));
+			context.waitTicks(2);
+			frame(context, "winter", i);
+		}
+	}
+
+	/**
+	 * Snow settling on freshly placed blocks in a snowy place: a fence, a lantern on a post,
+	 * stairs and a barrel, each one gaining its cap and fringe pixel by pixel.
+	 */
+	private static void gifSettle(ClientGameTestContext context, TestSingleplayerContext sp, TestServerContext s, int[] v) {
+		int[] spot = s.computeOnServer(server -> flatSpot(server.overworld(), v[0], v[2]));
+		int x = spot[0], y = spot[1], z = spot[2];
+		System.out.println("[bettersnow-test] gif settle spot " + java.util.Arrays.toString(spot));
+		// A dark lean-to behind the scene: contrast for the white caps, and its roof edge carries
+		// a fringe and icicles. Built before the camera arrives, so its snow has long settled.
+		cmd(s, "fill " + x + " " + y + " " + z + " " + (x + 6) + " " + (y + 2) + " " + z + " spruce_planks");
+		cmd(s, "fill " + x + " " + y + " " + (z + 1) + " " + x + " " + (y + 2) + " " + (z + 1) + " spruce_log");
+		cmd(s, "fill " + (x + 6) + " " + y + " " + (z + 1) + " " + (x + 6) + " " + (y + 2) + " " + (z + 1) + " spruce_log");
+		cmd(s, "fill " + x + " " + (y + 3) + " " + z + " " + (x + 6) + " " + (y + 3) + " " + (z + 1) + " spruce_planks");
+		arrive(context, sp, s, look(x + 3.5, y + 2.3, z + 8.6, x + 3.5, y + 0.8, z + 2.8));
+		String[][] steps = {
+			{"2 0 3", "oak_fence"}, {"3 0 3", "oak_fence"}, {"4 0 3", "oak_fence"}, {"3 1 3", "lantern"},
+			{"1 0 3", "spruce_stairs[facing=east]"}, {"5 0 3", "barrel[facing=up]"}, {"0 0 3", "spruce_slab"}, {"6 0 3", "spruce_trapdoor[half=bottom]"},
+		};
+		int f = 0;
+		for (int i = 0; i < 6; i++) {
+			context.waitTicks(2);
+			frame(context, "settle", f++);
+		}
+		for (String[] step : steps) {
+			String[] o = step[0].split(" ");
+			set(s, x + Integer.parseInt(o[0]), y + Integer.parseInt(o[1]), z + Integer.parseInt(o[2]), step[1]);
+			for (int i = 0; i < 4; i++) {
+				context.waitTicks(2);
+				frame(context, "settle", f++);
+			}
+		}
+		for (int i = 0; i < 44; i++) {
+			context.waitTicks(2);
+			frame(context, "settle", f++);
+		}
+	}
+
+	/**
+	 * A flat 7x6 patch of snow-covered ground near (cx, cz), away from buildings, with open view
+	 * from the south (where the camera stands): {x, y, z}, y = the snow level.
+	 */
+	private static int[] flatSpot(net.minecraft.server.level.ServerLevel level, int cx, int cz) {
+		var type = net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING;
+		for (int r = 16; r <= 96; r += 2) {
+			for (int deg = 0; deg < 360; deg += 15) {
+				int x0 = cx + (int) Math.round(Math.cos(Math.toRadians(deg)) * r), z0 = cz + (int) Math.round(Math.sin(Math.toRadians(deg)) * r);
+				int y0 = height(level, type, x0, z0);
+				boolean ok = true;
+				for (int dx = 0; dx <= 6 && ok; dx++) {
+					for (int dz = 0; dz <= 5 && ok; dz++) {
+						int y = height(level, type, x0 + dx, z0 + dz);
+						net.minecraft.core.BlockPos ground = new net.minecraft.core.BlockPos(x0 + dx, y - 1, z0 + dz);
+						net.minecraft.world.level.block.state.BlockState top = level.getBlockState(ground.above());
+						ok = y == y0 && level.getFluidState(ground).isEmpty() && level.getBlockState(ground).isSolidRender()
+							&& (top.isAir() || top.is(net.minecraft.world.level.block.Blocks.SNOW));
+					}
+				}
+				// Nothing tall between the patch and the camera.
+				for (int dx = 1; dx <= 6 && ok; dx++) {
+					for (int dz = 6; dz <= 9 && ok; dz++) {
+						ok = height(level, type, x0 + dx, z0 + dz) <= y0 + 1;
+					}
+				}
+				if (ok) {
+					return new int[]{x0, y0, z0};
+				}
+			}
+		}
+		throw new AssertionError("no flat snowy spot near the snowy village");
+	}
+
+	/**
+	 * Virtual snowfall over a plains village: snow settles in patches that spread and join, then
+	 * the sun melts it back to green. Frames are 8 ticks apart so the live layer is exact in each.
+	 */
+	private static void gifSnowfall(ClientGameTestContext context, TestSingleplayerContext sp, TestServerContext s, int[] v) {
+		arrive(context, sp, s, s.computeOnServer(server -> clearView(server.overworld(), v, 24, 13)));
+		context.runOnClient(mc -> {
+			io.github.w133y.bettersnow.config.BetterSnowConfig cfg = io.github.w133y.bettersnow.config.BetterSnowConfig.get().copy();
+			cfg.virtualSnow = true;
+			cfg.temperatureOffset = -0.8f;
+			io.github.w133y.bettersnow.config.BetterSnowConfig.set(cfg);
+		});
+		context.waitTicks(20);
+		cmd(s, "weather rain");
+		context.waitTicks(60);
+		int f = 0;
+		for (int i = 0; i < 6; i++) {
+			context.waitTicks(8);
+			frame(context, "snowfall", f++);
+		}
+		for (int i = 1; i <= 64; i++) {
+			virtualLevel(context, i / 64f);
+			context.waitTicks(8);
+			frame(context, "snowfall", f++);
+		}
+		cmd(s, "weather clear");
+		for (int i = 0; i < 10; i++) {
+			context.waitTicks(8);
+			frame(context, "snowfall", f++);
+		}
+		for (int i = 1; i <= 40; i++) {
+			virtualLevel(context, 1f - i / 40f);
+			context.waitTicks(8);
+			frame(context, "snowfall", f++);
+		}
+	}
+
+	/**
+	 * A pose r blocks from the village centre, h above it, looking at it from the side with the
+	 * clearest view (fewest trees or houses in the way of rays to points around the centre).
+	 */
+	private static String clearView(net.minecraft.server.level.ServerLevel level, int[] v, double r, double h) {
+		String best = null;
+		int bestHits = Integer.MAX_VALUE;
+		for (int deg = 0; deg < 360; deg += 30) {
+			double a = Math.toRadians(deg);
+			double px = v[0] + Math.sin(a) * r, py = v[1] + h, pz = v[2] + Math.cos(a) * r;
+			level.getChunk((int) Math.floor(px) >> 4, (int) Math.floor(pz) >> 4);
+			if (!level.getBlockState(net.minecraft.core.BlockPos.containing(px, py, pz)).isAir()) {
+				continue;
+			}
+			int hits = 0;
+			for (int tx = -6; tx <= 6; tx += 6) {
+				for (int tz = -6; tz <= 6; tz += 6) {
+					var hit = level.clip(new net.minecraft.world.level.ClipContext(new net.minecraft.world.phys.Vec3(px, py, pz),
+						new net.minecraft.world.phys.Vec3(v[0] + tx, v[1] + 1, v[2] + tz), net.minecraft.world.level.ClipContext.Block.VISUAL,
+						net.minecraft.world.level.ClipContext.Fluid.NONE, net.minecraft.world.phys.shapes.CollisionContext.empty()));
+					// A hit close to the target is the ground there, not something in the way.
+					if (hit.getType() != net.minecraft.world.phys.HitResult.Type.MISS
+						&& hit.getLocation().distanceTo(new net.minecraft.world.phys.Vec3(v[0] + tx, v[1] + 1, v[2] + tz)) > 4) {
+						hits++;
+					}
+				}
+			}
+			if (hits < bestHits) {
+				bestHits = hits;
+				best = look(px, py, pz, v[0], v[1], v[2]);
+			}
+		}
+		System.out.println("[bettersnow-test] gif view " + best + " (" + bestHits + " of 9 rays blocked)");
+		return best;
 	}
 
 	/** Only the terrain part of the run (-Pterrain), for quicker checks. */
