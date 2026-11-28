@@ -5,7 +5,9 @@ import net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableMesh;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadView;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.state.BlockState;
 import org.joml.Vector3fc;
@@ -17,20 +19,40 @@ import java.util.concurrent.ConcurrentHashMap;
  * The upward-facing silhouette of a block's real model, rasterized to a 16x16 pixel grid.
  * Each cell stores the height of the topmost up-facing model surface over that pixel
  * (NaN when nothing faces up there). Snow is built from this, never from the hitbox.
+ *
+ * <p>It also lists the model's vertical side faces, so snow can drape over their top edges.
  */
 public final class TopProfile {
-	public static final int N = 16;
+	/** Snow grid cells per block edge: the snow texture's resolution (16, 32 or 64), see SnowSprites. */
+	public static volatile int N = 16;
+	public static final int MAX_N = 64;
 	public static final TopProfile EMPTY = new TopProfile(nanGrid());
 
 	private static final ConcurrentHashMap<BlockState, TopProfile> CACHE = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<Float, TopProfile> FLAT = new ConcurrentHashMap<>();
 
 	private final float[] heights;
+	/** Grid size this profile was built with. */
+	final int n;
+	/** Heights rounded to the 1/64 steps snow is built on (NaN where bare). */
+	final float[] quant;
+	/** Cells on long thin surfaces (fence rails, wall tops) where the wind may blow snow off. */
+	final int[] gapCells;
+	/** Vertical side faces, {@link #SIDE} floats each: direction, plane, along-min, along-max, top, bottom. */
+	public final float[] sides;
+	public static final int SIDE = 6;
 	public final boolean any;
 	public final boolean fullTop;
 	public final float maxHeight;
 
 	private TopProfile(float[] heights) {
+		this(heights, new float[0]);
+	}
+
+	private TopProfile(float[] heights, float[] sides) {
 		this.heights = heights;
+		this.n = (int) Math.round(Math.sqrt(heights.length));
+		this.sides = sides;
 		boolean any = false;
 		boolean full = true;
 		float max = Float.NEGATIVE_INFINITY;
@@ -52,15 +74,65 @@ public final class TopProfile {
 		this.any = any;
 		this.fullTop = full;
 		this.maxHeight = any ? max : Float.NaN;
+		quant = new float[heights.length];
+		for (int i = 0; i < heights.length; i++) {
+			quant[i] = Float.isNaN(heights[i]) ? Float.NaN : Math.round(heights[i] * 64f) / 64f;
+		}
+		gapCells = thinCells(quant, n);
+	}
+
+	/**
+	 * Cells whose run of equal heights is narrow one way (at most 3 pixels) and long the other
+	 * (at least 6): the tops of rails and walls.
+	 */
+	private static int[] thinCells(float[] h, int n) {
+		int[] ex = runs(h, n, 1, n), ez = runs(h, n, n, 1);
+		it.unimi.dsi.fastutil.ints.IntArrayList out = new it.unimi.dsi.fastutil.ints.IntArrayList();
+		for (int i = 0; i < n * n; i++) {
+			if (!Float.isNaN(h[i]) && Math.min(ex[i], ez[i]) <= 3 * n / 16 && Math.max(ex[i], ez[i]) >= 6 * n / 16) {
+				out.add(i);
+			}
+		}
+		return out.toIntArray();
+	}
+
+	/** Per cell the length of the run of equal heights through it along one axis. */
+	private static int[] runs(float[] h, int n, int step, int across) {
+		int[] out = new int[n * n];
+		for (int line = 0; line < n; line++) {
+			int base = line * across;
+			for (int a = 0; a < n; ) {
+				float v = h[base + a * step];
+				int b = a + 1;
+				while (b < n && h[base + b * step] == v) {
+					b++;
+				}
+				for (int k = a; k < b; k++) {
+					out[base + k * step] = b - a;
+				}
+				a = b;
+			}
+		}
+		return out;
 	}
 
 	/** Height of the topmost up-facing surface over pixel (x, z), or NaN. */
 	public float at(int x, int z) {
-		return heights[x + z * N];
+		return x < n && z < n ? heights[x + z * n] : Float.NaN;
 	}
 
 	public static void clearCache() {
 		CACHE.clear();
+		FLAT.clear();
+	}
+
+	/** A flat surface over the whole block at height y (snow inside a host, level with the snow around). */
+	public static TopProfile flat(float y) {
+		return FLAT.computeIfAbsent(y, k -> {
+			float[] h = new float[N * N];
+			Arrays.fill(h, k);
+			return new TopProfile(h);
+		});
 	}
 
 	public static TopProfile of(BlockState state, BlockStateModel model) {
@@ -80,17 +152,61 @@ public final class TopProfile {
 
 	private static TopProfile compute(BlockState state, BlockStateModel model) {
 		float[] h = nanGrid();
+		FloatArrayList sides = new FloatArrayList();
 		try {
 			MutableMesh mesh = Renderer.get().mutableMesh();
 			model.emitQuads(mesh.emitter(), BlockAndTintGetter.EMPTY, BlockPos.ZERO, state, RandomSource.create(42L), d -> false);
-			mesh.forEach(q -> rasterize(q, h));
+			mesh.forEach(q -> {
+				rasterize(q, h);
+				side(q, sides);
+			});
 		} catch (Throwable t) {
 			return EMPTY;
 		}
-		return new TopProfile(h);
+		return new TopProfile(h, sides.toFloatArray());
+	}
+
+	/** Records an axis-aligned vertical face (a side the snow on top can drape over). */
+	private static void side(QuadView q, FloatArrayList out) {
+		Vector3fc n = q.faceNormal();
+		if (Math.abs(n.y()) > 1e-3f) {
+			return;
+		}
+		Direction d = Direction.getApproximateNearest(n.x(), 0, n.z());
+		if (Math.abs(n.x() * d.getStepX() + n.z() * d.getStepZ()) < 0.999f) {
+			return;
+		}
+		boolean alongZ = d.getAxis() == Direction.Axis.X;
+		float top = -1, bot = 2, min = 2, max = -1, plane = 0;
+		for (int i = 0; i < 4; i++) {
+			top = Math.max(top, q.y(i));
+			bot = Math.min(bot, q.y(i));
+			float a = alongZ ? q.z(i) : q.x(i);
+			min = Math.min(min, a);
+			max = Math.max(max, a);
+			plane += alongZ ? q.x(i) : q.z(i);
+		}
+		if (top - bot < 1f / 64f || max - min < 1f / 64f) {
+			return;
+		}
+		plane /= 4f;
+		// The same face can come twice (grass side overlay): keep one.
+		for (int k = 0; k < out.size(); k += SIDE) {
+			if (out.getFloat(k) == d.ordinal() && Math.abs(out.getFloat(k + 1) - plane) < 1e-4f && Math.abs(out.getFloat(k + 2) - min) < 1e-4f
+				&& Math.abs(out.getFloat(k + 3) - max) < 1e-4f && Math.abs(out.getFloat(k + 4) - top) < 1e-4f) {
+				return;
+			}
+		}
+		out.add(d.ordinal());
+		out.add(plane);
+		out.add(min);
+		out.add(max);
+		out.add(top);
+		out.add(bot);
 	}
 
 	private static void rasterize(QuadView q, float[] h) {
+		int N = (int) Math.round(Math.sqrt(h.length));
 		Vector3fc n = q.faceNormal();
 		if (n.y() < 0.5f) {
 			return;

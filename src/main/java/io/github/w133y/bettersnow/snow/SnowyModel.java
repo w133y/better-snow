@@ -65,6 +65,13 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		if (SnowRules.isSnowMaterial(state)) {
 			return SELF;
 		}
+		// A block buried under another (no snow, plant or fence on top of it) gets nothing,
+		// unless it is a plant or fence itself or can frost: most blocks of a chunk end here.
+		BlockState up = level.getBlockState(pos.above());
+		if (!up.isAir() && !SnowRules.isSnowMaterial(up) && !SnowRules.isPhantomHost(up) && !SnowRules.isPhantomHost(state)
+			&& !(Frost.phase() > 0f && Frost.isFrostable(state))) {
+			return 0;
+		}
 		int f = 0;
 		if (SnowRules.phantomAt(level, pos, state) && SnowRules.phantomHeight(level, pos) > 0f) {
 			f |= PHANTOM;
@@ -89,14 +96,19 @@ public final class SnowyModel extends WrapperBlockStateModel {
 
 	@Override
 	public void emitQuads(QuadEmitter emitter, BlockAndTintGetter level, BlockPos pos, BlockState state, RandomSource random, Predicate<@Nullable Direction> cullTest) {
-		if (!isChunkMeshing(level)) {
-			wrapped.emitQuads(emitter, level, pos, state, random, cullTest);
+		if (io.github.w133y.bettersnow.Profiling.ON && isChunkMeshing(level)) {
+			long t = System.nanoTime();
+			emitQuadsTimed(emitter, level, pos, state, random, cullTest);
+			io.github.w133y.bettersnow.Profiling.MESH_NANOS.addAndGet(System.nanoTime() - t);
+			io.github.w133y.bettersnow.Profiling.MESH_CALLS.incrementAndGet();
 			return;
 		}
-		BlockState shown = SnowAnimations.overrideState(pos);
-		if (shown != null && shown.getBlock() == state.getBlock()) {
-			// Keep the old look (e.g. non-snowy grass) until the snow growing over it has settled.
-			SnowRules.modelOf(shown).emitQuads(emitter, level, pos, shown, random, cullTest);
+		emitQuadsTimed(emitter, level, pos, state, random, cullTest);
+	}
+
+	private void emitQuadsTimed(QuadEmitter emitter, BlockAndTintGetter level, BlockPos pos, BlockState state, RandomSource random, Predicate<@Nullable Direction> cullTest) {
+		if (!isChunkMeshing(level)) {
+			wrapped.emitQuads(emitter, level, pos, state, random, cullTest);
 			return;
 		}
 		int f = computeFlags(level, pos, state) & ~SnowAnimations.hiddenMask(pos);
@@ -105,6 +117,13 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		}
 		if (f == 0 || f == SELF) {
 			wrapped.emitQuads(emitter, level, pos, state, random, cullTest);
+			return;
+		}
+		if (io.github.w133y.bettersnow.Profiling.ON) {
+			long t = System.nanoTime();
+			emit(emitter, level, pos, state, random, cullTest, f, true);
+			io.github.w133y.bettersnow.Profiling.SNOW_NANOS.addAndGet(System.nanoTime() - t);
+			io.github.w133y.bettersnow.Profiling.SNOW_CALLS.incrementAndGet();
 			return;
 		}
 		emit(emitter, level, pos, state, random, cullTest, f, true);
@@ -120,7 +139,7 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		BetterSnowConfig cfg = BetterSnowConfig.get();
 		BlockState baseState = state;
 		if ((f & SNOW_ABOVE) != 0 && state.hasProperty(BlockStateProperties.SNOWY) && !state.getValue(BlockStateProperties.SNOWY)) {
-			// Phantom snow on top of a grass/podzol/mycelium block should show its snowy sides.
+			// Snow on top of a grass/podzol/mycelium block shows its snowy sides.
 			baseState = state.setValue(BlockStateProperties.SNOWY, true);
 		}
 		BlockStateModel base = SnowRules.modelOf(baseState);
@@ -134,17 +153,23 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		}
 
 		TopProfile profile = TopProfile.of(baseState, base);
-		// Virtual snow is a fresh dusting: it never hangs down the sides as a fringe.
+		boolean leaves = (f & WHITE) != 0;
+		boolean snowTop = (f & (CAP | SNOW_ABOVE)) != 0;
+		// Leaves get snow clumps hanging off their sides; everything else drapes plain snow
+		// over the top edges of its side faces (see SnowMesher).
+		boolean leafFringe = cfg.fringe && leaves && profile.any && snowTop;
+		boolean drape = cfg.fringe && !leaves && profile.any && !state.hasOffsetFunction();
 		boolean virtualCap = (f & CAP) != 0 && !Climate.naturallySnowy(level, pos) && !SnowRules.groundUnderPhantom(level, pos);
-		boolean fringe = cfg.fringe && profile.any && ((f & SNOW_ABOVE) != 0 || (f & CAP) != 0 && !virtualCap);
 		// Near the player, virtual snow is drawn live while it changes (see VirtualSnow).
-		boolean liveHere = withBlock && virtualCap && VirtualSnow.isLive(pos.getX(), pos.getZ());
+		// (Snow drifted in under an overhang is not on the live layer: it stays in the chunk mesh.)
+		boolean liveHere = withBlock && virtualCap && VirtualSnow.isLive(pos.getX(), pos.getZ())
+			&& SnowRules.topReach(level, pos, state) >= 1f;
 		// Snow is painted into the block's own top faces, except for randomly offset models.
 		boolean paint = withBlock && (f & CAP) != 0 && !liveHere && !state.hasOffsetFunction();
-		boolean needBase = withBlock || fringe;
+		boolean needBase = withBlock || leafFringe;
 		Fringe.Collector col = null;
 		if (needBase) {
-			if (fringe) {
+			if (leafFringe) {
 				col = Fringe.collector();
 				col.passThrough = withBlock;
 				emitter.pushTransform(col);
@@ -166,15 +191,18 @@ public final class SnowyModel extends WrapperBlockStateModel {
 			if (tint) {
 				emitter.popTransform();
 			}
-			if (fringe || !withBlock) {
+			if (leafFringe || !withBlock) {
 				emitter.popTransform();
 			}
 		}
 		if (paint) {
-			SnowMesher.emitTops(emitter, level, pos, profile);
+			SnowMesher.emitTops(emitter, level, pos, profile, drape);
 		}
-		boolean lifted = (f & CAP) != 0 && !liveHere && !paint;
-		if (lifted || (f & PHANTOM) != 0) {
+		// The cap itself only in the chunk mesh: animation snapshots draw it live.
+		boolean lifted = withBlock && (f & CAP) != 0 && !liveHere && !paint;
+		// The phantom sheet, like the cap, is only in the chunk mesh: animations draw it live.
+		boolean sheet = withBlock && (f & PHANTOM) != 0;
+		if (lifted || sheet) {
 			// Plants are randomly offset by the renderer; snow on them must not move with them.
 			Vec3 off = withBlock && state.hasOffsetFunction() ? state.getOffset(pos) : Vec3.ZERO;
 			boolean shift = off.lengthSqr() > 0;
@@ -185,18 +213,21 @@ public final class SnowyModel extends WrapperBlockStateModel {
 					return true;
 				});
 			}
-			if ((f & PHANTOM) != 0) {
-				SnowMesher.emitPlane(emitter, SnowRules.phantomHeight(level, pos));
+			if (sheet) {
+				SnowMesher.emitPlane(emitter, pos, SnowRules.phantomHeight(level, pos));
 			}
 			if (lifted) {
-				SnowMesher.emitCap(emitter, level, pos, profile, 1f, 0f, -1f, null);
+				SnowMesher.emitCap(emitter, level, pos, profile, 1f, 0f, -1f, null, true, drape);
 			}
 			if (shift) {
 				emitter.popTransform();
 			}
 		}
-		if (fringe) {
-			Fringe.emit(emitter, col, pos, profile, (f & CAP) == 0, (f & WHITE) != 0 ? SnowSprites.leaves : SnowSprites.fringe);
+		if ((f & SNOW_ABOVE) != 0 && drape) {
+			SnowMesher.emitDrapeUnder(emitter, level, pos, profile);
+		}
+		if (leafFringe) {
+			Fringe.emit(emitter, col, pos, profile, (f & CAP) == 0, SnowSprites.leaves);
 		}
 		if (withBlock && (f & FROST) != 0) {
 			Frost.emitOverlay(emitter, level, pos, baseState, profile);

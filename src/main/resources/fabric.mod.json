@@ -24,7 +24,8 @@
 		]
 	},
 	"mixins": [
-		"bettersnow.mixins.json"
+		"bettersnow.mixins.json",
+		"bettersnow.compat.mixins.json"
 	],
 	"depends": {
 		"fabricloader": ">=0.20.1",
@@ -34,7 +35,8 @@
 	},
 	"suggests": {
 		"sodium": "*",
-		"modmenu": "*"
+		"modmenu": "*",
+		"immersivevfx": "*"
 	},
 	"icon": "assets/bettersnow/icon.png"
 }

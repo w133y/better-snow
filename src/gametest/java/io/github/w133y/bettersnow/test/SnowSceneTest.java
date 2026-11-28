@@ -15,6 +15,26 @@ public class SnowSceneTest implements FabricClientGameTest {
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		if (Boolean.getBoolean("bettersnow.demo")) {
+			demo(context);
+			return;
+		}
+		if (System.getProperty("bettersnow.pack") != null) {
+			packRun(context, System.getProperty("bettersnow.pack"));
+			return;
+		}
+		if (System.getProperty("bettersnow.build") != null) {
+			buildRun(context, System.getProperty("bettersnow.build"));
+			return;
+		}
+		if (System.getProperty("bettersnow.map") != null) {
+			mapRun(context, System.getProperty("bettersnow.map"));
+			return;
+		}
+		if (Boolean.getBoolean("bettersnow.terrain")) {
+			terrainOnly(context);
+			return;
+		}
 		context.runOnClient(mc -> {
 			if (!mc.gui.hud.isHidden()) mc.gui.hud.toggle();
 			mc.options.renderDistance().set(6);
@@ -96,6 +116,10 @@ public class SnowSceneTest implements FabricClientGameTest {
 			context.setScreen(() -> new io.github.w133y.bettersnow.config.BetterSnowScreen(null));
 			context.waitTicks(5);
 			context.takeScreenshot(TestScreenshotOptions.of("screen_modmenu").withSize(1280, 720).disableCounterPrefix());
+			// Hovering an option shows its description, PC load and a preview picture.
+			hoverOption(context, "fringe");
+			context.waitTicks(20);
+			context.takeScreenshot(TestScreenshotOptions.of("screen_preview").withSize(1280, 720).disableCounterPrefix());
 			context.setScreen(() -> null);
 			if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium")) {
 				context.runOnClient(mc -> {
@@ -114,6 +138,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 			context.runOnClient(mc -> {
 				io.github.w133y.bettersnow.config.BetterSnowConfig cfg = io.github.w133y.bettersnow.config.BetterSnowConfig.get().copy();
 				cfg.temperatureOffset = -0.8f;
+				cfg.virtualSnow = true;
 				io.github.w133y.bettersnow.config.BetterSnowConfig.set(cfg);
 			});
 			server.runCommand("fill -50 " + Y + " -10 -30 " + Y + " 10 air");
@@ -156,12 +181,665 @@ public class SnowSceneTest implements FabricClientGameTest {
 			});
 			context.waitTicks(40);
 
+			terrain(context, sp, server);
+
 			// Frost: dawn in a cold (taiga) biome.
 			server.runCommand("time set 23500");
 			context.waitTicks(20);
 			sp.getConnection().waitForChunksRender();
 			shoot(context, sp, server, "frost", "19.5 -58.3 13.5 0 32");
 		}
+	}
+
+	/** Guided tour at watching speed (-Pdemo): the camera flies through the scene while snow grows and melts. */
+	private static void demo(ClientGameTestContext context) {
+		context.runOnClient(mc -> mc.options.renderDistance().set(6));
+		try (TestSingleplayerContext sp = context.worldBuilder().create()) {
+			TestServerContext s = sp.getServer();
+			sp.getConnection().waitForChunksRender();
+			buildScene(s);
+			cmd(s, "title @a times 5 90 15");
+			context.waitTicks(40);
+			sp.getConnection().waitForChunksRender();
+			cmd(s, "fillbiome " + (TX - 4) + " -64 " + (TZ - 4) + " " + (TX + 18) + " -40 " + (TZ + 18) + " minecraft:snowy_plains");
+			buildTerrain(s, TX, TZ, true);
+			context.waitTicks(40);
+			sp.getConnection().waitForChunksRender();
+			String[] at = {at(TX, 7, 5.5, -6, 0, 35)};
+
+			// 1. Uneven ground in a snowy biome.
+			say(s, "Сніг на схилі: бахрома звисає з країв");
+			hold(context, s, at[0], 90);
+			String hill = at(TX, 7.5, 3.2, 6.5, 90, 28);
+			at[0] = fly(context, s, at[0], hill, 70);
+			context.waitTicks(30);
+			say(s, "Ставлю блок: сніг і бахрома лягають по пікселях");
+			set(s, TX + 4, Y + 1, TZ + 8, "cobblestone");
+			context.waitTicks(130);
+			String field = at(TX, 9.5, 2.4, 2.5, 0, 38);
+			at[0] = fly(context, s, at[0], field, 80);
+			say(s, "Огорожа серед шарів: сніг у ній на висоті шарів");
+			context.waitTicks(30);
+			set(s, TX + 11, Y, TZ + 6, "oak_fence");
+			context.waitTicks(140);
+			say(s, "Під деревом теж лежить сніг (перемикач у налаштуваннях)");
+			context.waitTicks(100);
+
+			// 2. Fences on snow.
+			at[0] = fly(context, s, at[0], "0.5 -59.0 18.3 0 25", 90);
+			say(s, "Ставлю огорожу: сніг наростає по пікселях");
+			context.waitTicks(30);
+			set(s, 0, Y, 20, "oak_fence");
+			context.waitTicks(140);
+			say(s, "Друга огорожа: сніг лягає лише на нову перекладину");
+			set(s, -1, Y, 20, "oak_fence");
+			context.waitTicks(140);
+
+			// 3. Snowfall on plains: piles up in noise patches, lies through the night, melts in the sun.
+			context.runOnClient(mc -> {
+				io.github.w133y.bettersnow.config.BetterSnowConfig cfg = io.github.w133y.bettersnow.config.BetterSnowConfig.get().copy();
+				cfg.temperatureOffset = -0.8f;
+				cfg.virtualSnow = true;
+				io.github.w133y.bettersnow.config.BetterSnowConfig.set(cfg);
+			});
+			buildTerrain(s, VX, TZ, false);
+			String vclose = at(VX, 10.4, 1.6, 4.0, 40, 30), vwide = at(VX, 7, 5.5, -6, 0, 35);
+			at[0] = fly(context, s, at[0], vwide, 100);
+			sp.getConnection().waitForChunksRender();
+			say(s, "Рівнина без снігу. Починається снігопад");
+			cmd(s, "weather rain");
+			context.waitTicks(40);
+			say(s, "Сніг накопичується латками за шумом");
+			ramp(context, 0f, 0.9f, 360, sp, null);
+			at[0] = fly(context, s, at[0], vclose, 70);
+			say(s, "На огорожі й схилі бахрома звисає з країв");
+			context.waitTicks(100);
+			say(s, "Ніч: сніг не тане");
+			cmd(s, "weather clear");
+			cmd(s, "time set 18000");
+			context.waitTicks(120);
+			say(s, "Вранці сонце топить сніг проталинами");
+			cmd(s, "time set 1000");
+			ramp(context, 0.9f, 0.3f, 260, sp, null);
+			at[0] = fly(context, s, at[0], vwide, 60);
+			ramp(context, 0.3f, 0f, 160, sp, null);
+			context.waitTicks(40);
+			context.runOnClient(mc -> io.github.w133y.bettersnow.config.BetterSnowConfig.set(new io.github.w133y.bettersnow.config.BetterSnowConfig()));
+			cmd(s, "time set 6000");
+
+			// 4. Footprints appear under a wolf, then fade.
+			at[0] = fly(context, s, at[0], "-8 -57.5 -10 -60 35", 80);
+			say(s, "Сліди вовка: з'являються під лапами");
+			cmd(s, "summon wolf -6 " + Y + " -4 {Silent:1b}");
+			context.waitTicks(10);
+			for (int i = 0; i <= 64; i++) {
+				double x = -8 + i * 0.25;
+				cmd(s, "tp @e[type=wolf] " + (x + 1.5) + " " + Y + " -4 -90 0");
+				cmd(s, "tp @p " + (x - 2) + " -57.5 -10 -60 35");
+				context.waitTick();
+			}
+			cmd(s, "kill @e[type=wolf]");
+			at[0] = fly(context, s, "14 -57.5 -10 -60 35", "0 -56.5 -11 0 45", 60);
+			context.waitTicks(40);
+			say(s, "Старі сліди поступово блякнуть");
+			context.runOnClient(mc -> io.github.w133y.bettersnow.decor.Footprints.ageForTesting(20 * 150 - 20 * 12));
+			context.waitTicks(260);
+			say(s, "Кінець демо");
+			context.waitTicks(80);
+		}
+	}
+
+	/**
+	 * Snow on a real build (-Pmap=<world folder>): the save is copied into the test run, opened,
+	 * and the house is shot bare, under virtual snowfall and in a snowy biome.
+	 */
+	private static void mapRun(ClientGameTestContext context, String source) {
+		context.runOnClient(mc -> {
+			if (!mc.gui.hud.isHidden()) mc.gui.hud.toggle();
+			mc.options.renderDistance().set(6);
+		});
+		java.nio.file.Path from = java.nio.file.Path.of(source);
+		java.nio.file.Path save = context.computeOnClient(mc -> mc.gameDirectory.toPath().resolve("saves").resolve(from.getFileName().toString()));
+		try {
+			copyTree(from, save);
+			java.nio.file.Files.deleteIfExists(save.resolve("session.lock"));
+		} catch (java.io.IOException e) {
+			throw new AssertionError("could not copy the map", e);
+		}
+		try (TestSingleplayerContext sp = new net.fabricmc.fabric.impl.client.gametest.world.TestWorldSaveImpl(context, save).open()) {
+			TestServerContext s = sp.getServer();
+			cmd(s, "gamemode spectator @a");
+			cmd(s, "time set 6000");
+			cmd(s, "weather clear");
+			// Gridspire Manor stands at x 574..590, y 69..87, z -173..-154; the porch is on its south side.
+			int[] manor = {574, 69, -173, 590, 87, -154};
+			snowPhases(context, sp, s, manor, manor, "m_", new String[][]{{"porch", "584 71.5 -149 160 20"}});
+		}
+	}
+
+	/**
+	 * Snow on a build from a Litematica schematic (-Pschematic=<file.litematic>): pasted into a flat
+	 * test world, then shot like a map (see {@link #snowPhases}).
+	 */
+	private static void buildRun(ClientGameTestContext context, String file) {
+		context.runOnClient(mc -> {
+			if (!mc.gui.hud.isHidden()) mc.gui.hud.toggle();
+			mc.options.renderDistance().set(6);
+		});
+		try (TestSingleplayerContext sp = context.worldBuilder().create()) {
+			TestServerContext s = sp.getServer();
+			settle(context, sp);
+			cmd(s, "gamemode spectator @a");
+			cmd(s, "time set 6000");
+			cmd(s, "weather clear");
+			int[] pasted;
+			try {
+				pasted = s.computeOnServer(server -> pasteLitematic(server.overworld(), java.nio.file.Path.of(file), new net.minecraft.core.BlockPos(0, Y - 1, 0)));
+			} catch (java.io.IOException e) {
+				throw new AssertionError("could not read " + file, e);
+			}
+			int[] box = pasted;
+			int[] core = s.computeOnServer(server -> coreBox(server.overworld(), box));
+			System.out.println("[bettersnow-test] build box " + java.util.Arrays.toString(box) + " house " + java.util.Arrays.toString(core));
+			snowPhases(context, sp, s, box, core, "b_", null);
+		}
+	}
+
+	/**
+	 * Places every region of a Litematica schematic with its minimum corner at {@code at};
+	 * returns the build's bounds {x1, y1, z1, x2, y2, z2}. Block entities are left out.
+	 */
+	private static int[] pasteLitematic(net.minecraft.server.level.ServerLevel level, java.nio.file.Path file, net.minecraft.core.BlockPos at) throws java.io.IOException {
+		net.minecraft.nbt.CompoundTag root = net.minecraft.nbt.NbtIo.readCompressed(file, net.minecraft.nbt.NbtAccounter.unlimitedHeap());
+		net.minecraft.nbt.CompoundTag regions = root.getCompoundOrEmpty("Regions");
+		// The schematic's own minimum corner over all regions, so the paste starts at `at`.
+		int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+		for (String name : regions.keySet()) {
+			net.minecraft.nbt.CompoundTag r = regions.getCompoundOrEmpty(name);
+			int[] p = vec(r.getCompoundOrEmpty("Position")), sz = vec(r.getCompoundOrEmpty("Size"));
+			minX = Math.min(minX, p[0] + Math.min(0, sz[0] + 1));
+			minY = Math.min(minY, p[1] + Math.min(0, sz[1] + 1));
+			minZ = Math.min(minZ, p[2] + Math.min(0, sz[2] + 1));
+		}
+		int[] box = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
+		net.minecraft.core.BlockPos.MutableBlockPos m = new net.minecraft.core.BlockPos.MutableBlockPos();
+		for (String name : regions.keySet()) {
+			net.minecraft.nbt.CompoundTag r = regions.getCompoundOrEmpty(name);
+			int[] p = vec(r.getCompoundOrEmpty("Position")), sz = vec(r.getCompoundOrEmpty("Size"));
+			int sx = Math.abs(sz[0]), sy = Math.abs(sz[1]), szz = Math.abs(sz[2]);
+			int ox = p[0] + Math.min(0, sz[0] + 1) - minX, oy = p[1] + Math.min(0, sz[1] + 1) - minY, oz = p[2] + Math.min(0, sz[2] + 1) - minZ;
+			net.minecraft.nbt.ListTag pal = r.getListOrEmpty("BlockStatePalette");
+			net.minecraft.world.level.block.state.BlockState[] states = new net.minecraft.world.level.block.state.BlockState[pal.size()];
+			for (int i = 0; i < states.length; i++) {
+				states[i] = readState(pal.getCompoundOrEmpty(i));
+			}
+			long[] data = r.getLongArray("BlockStates").orElse(new long[0]);
+			int bits = Math.max(2, 32 - Integer.numberOfLeadingZeros(Math.max(1, states.length - 1)));
+			long mask = (1L << bits) - 1;
+			for (int y = 0; y < sy; y++) {
+				for (int z = 0; z < szz; z++) {
+					for (int x = 0; x < sx; x++) {
+						long index = ((long) y * szz + z) * sx + x;
+						long start = index * bits;
+						int a = (int) (start >> 6), b = (int) ((start + bits - 1) >> 6), off = (int) (start & 63);
+						long v = a == b ? data[a] >>> off & mask : (data[a] >>> off | data[b] << (64 - off)) & mask;
+						net.minecraft.world.level.block.state.BlockState st = states[(int) v];
+						if (st.isAir()) {
+							continue;
+						}
+						m.set(at.getX() + ox + x, at.getY() + oy + y, at.getZ() + oz + z);
+						level.setBlock(m, st, net.minecraft.world.level.block.Block.UPDATE_CLIENTS | net.minecraft.world.level.block.Block.UPDATE_KNOWN_SHAPE);
+						box[0] = Math.min(box[0], m.getX());
+						box[1] = Math.min(box[1], m.getY());
+						box[2] = Math.min(box[2], m.getZ());
+						box[3] = Math.max(box[3], m.getX());
+						box[4] = Math.max(box[4], m.getY());
+						box[5] = Math.max(box[5], m.getZ());
+					}
+				}
+			}
+		}
+		return box;
+	}
+
+	/** Bounds of the part of a build standing more than 6 blocks above its lowest block (the house, not its garden). */
+	private static int[] coreBox(net.minecraft.server.level.ServerLevel level, int[] box) {
+		int[] core = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
+		for (int x = box[0]; x <= box[3]; x++) {
+			for (int z = box[2]; z <= box[5]; z++) {
+				int top = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
+				if (top > box[1] + 6) {
+					core[0] = Math.min(core[0], x);
+					core[2] = Math.min(core[2], z);
+					core[3] = Math.max(core[3], x);
+					core[5] = Math.max(core[5], z);
+					core[4] = Math.max(core[4], top);
+				}
+			}
+		}
+		if (core[0] == Integer.MAX_VALUE) {
+			return box;
+		}
+		core[1] = box[1];
+		return core;
+	}
+
+	/** A block state from a schematic palette entry ({Name, Properties}); unknown blocks become air. */
+	@SuppressWarnings({"unchecked", "rawtypes"})
+	private static net.minecraft.world.level.block.state.BlockState readState(net.minecraft.nbt.CompoundTag tag) {
+		var id = net.minecraft.resources.Identifier.tryParse(tag.getStringOr("Name", "minecraft:air"));
+		net.minecraft.world.level.block.Block block = id == null ? null : net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(id);
+		if (block == null) {
+			return net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+		}
+		net.minecraft.world.level.block.state.BlockState st = block.defaultBlockState();
+		net.minecraft.nbt.CompoundTag props = tag.getCompoundOrEmpty("Properties");
+		for (String key : props.keySet()) {
+			net.minecraft.world.level.block.state.properties.Property p = block.getStateDefinition().getProperty(key);
+			if (p != null) {
+				java.util.Optional v = p.getValue(props.getStringOr(key, ""));
+				if (v.isPresent()) {
+					st = st.setValue(p, (Comparable) v.get());
+				}
+			}
+		}
+		return st;
+	}
+
+	private static int[] vec(net.minecraft.nbt.CompoundTag t) {
+		return new int[]{t.getIntOr("x", 0), t.getIntOr("y", 0), t.getIntOr("z", 0)};
+	}
+
+	/**
+	 * The four looks at a build: bare, under virtual snowfall, in a snowy biome, and in winter
+	 * with real snow layers. Camera positions come from the build's bounds; {@code extra} adds
+	 * hand-placed views ({name, "x y z yaw pitch"}).
+	 */
+	private static void snowPhases(ClientGameTestContext context, TestSingleplayerContext sp, TestServerContext s, int[] box, int[] core, String prefix,
+			String[][] extra) {
+		// Views look at the house itself (core); the snowy area covers the whole build (box).
+		double cx = (core[0] + core[3] + 1) / 2.0, cz = (core[2] + core[5] + 1) / 2.0;
+		int w = core[3] - core[0] + 1, d = core[5] - core[2] + 1, h = core[4] - core[1] + 1;
+		double r = Math.max(Math.max(w, d), 12);
+		double eye = core[1] + h * 0.45 + 2;
+		java.util.List<String[]> views = new java.util.ArrayList<>(java.util.List.of(
+			new String[]{"south", cx + " " + eye + " " + (core[5] + 1 + r * 0.8) + " 180 14"},
+			new String[]{"corner", (core[3] + 1 + r * 0.55) + " " + (core[4] + r * 0.3) + " " + (core[5] + 1 + r * 0.55) + " 135 30"},
+			new String[]{"roof", cx + " " + (core[4] + 6) + " " + (core[5] + 3) + " 180 50"},
+			new String[]{"west", (core[0] - r * 0.8) + " " + eye + " " + cz + " -90 14"},
+			new String[]{"north", cx + " " + eye + " " + (core[2] - r * 0.8) + " 0 14"},
+			new String[]{"top", ((box[0] + box[3] + 1) / 2.0) + " " + (core[4] + Math.max(box[3] - box[0], box[5] - box[2]) * 0.55) + " " + ((box[2] + box[5] + 1) / 2.0) + " 180 90"}));
+		if (extra != null) {
+			views.addAll(java.util.List.of(extra));
+		}
+		cmd(s, "tp @p " + views.get(1)[1]);
+		context.waitTicks(100);
+		settle(context, sp);
+		for (String[] v : views) {
+			shootMap(context, sp, s, prefix + "bare_" + v[0], v[1]);
+		}
+
+		// Virtual snowfall.
+		context.runOnClient(mc -> {
+			io.github.w133y.bettersnow.config.BetterSnowConfig cfg = io.github.w133y.bettersnow.config.BetterSnowConfig.get().copy();
+			cfg.temperatureOffset = -0.8f;
+				cfg.virtualSnow = true;
+			io.github.w133y.bettersnow.config.BetterSnowConfig.set(cfg);
+		});
+		cmd(s, "tp @p " + views.get(1)[1]);
+		cmd(s, "weather rain");
+		ramp(context, 0f, 0.45f, 120, sp, prefix + "virtual_grow");
+		context.waitTicks(20);
+		context.takeScreenshot(TestScreenshotOptions.of(prefix + "virtual_45").withSize(1280, 720).disableCounterPrefix());
+		ramp(context, 0.45f, 1f, 120, sp, null);
+		// A clear night: the snow stays and is baked back into the chunk mesh.
+		cmd(s, "weather clear");
+		cmd(s, "time set 18000");
+		context.waitTicks(80);
+		cmd(s, "time set 6000");
+		context.waitTicks(5);
+		for (String[] v : views) {
+			shootMap(context, sp, s, prefix + "virtual_" + v[0], v[1]);
+		}
+		context.runOnClient(mc -> {
+			io.github.w133y.bettersnow.config.BetterSnowConfig.set(new io.github.w133y.bettersnow.config.BetterSnowConfig());
+			io.github.w133y.bettersnow.virtual.VirtualSnow.setForTesting(mc.level, 0f);
+		});
+		context.waitTicks(60);
+
+		// Natural snow: the grounds become a snowy biome.
+		int margin = 32, y0 = Math.max(-64, box[1] - 12), y1 = box[4] + 16;
+		for (int x = box[0] - margin; x <= box[3] + margin; x += 16) {
+			for (int z = box[2] - margin; z <= box[5] + margin; z += 16) {
+				for (int y = y0; y <= y1; y += 64) {
+					cmd(s, "fillbiome " + x + " " + y + " " + z + " " + (x + 15) + " " + Math.min(y1, y + 63) + " " + (z + 15) + " minecraft:snowy_taiga");
+				}
+			}
+		}
+		context.waitTicks(80);
+		settle(context, sp);
+		for (String[] v : views) {
+			shootMap(context, sp, s, prefix + "snowy_" + v[0], v[1]);
+		}
+
+		// Winter: real snow layers (1-3, from noise) on every open surface around the build.
+		int x0 = box[0] - margin + 4, x1 = box[3] + margin - 4, z0 = box[2] - margin + 4, z1 = box[5] + margin - 4;
+		s.runOnServer(server -> {
+			net.minecraft.server.level.ServerLevel lv = server.overworld();
+			net.minecraft.world.level.block.state.BlockState snow = net.minecraft.world.level.block.Blocks.SNOW.defaultBlockState();
+			for (int x = x0; x <= x1; x++) {
+				for (int z = z0; z <= z1; z++) {
+					net.minecraft.core.BlockPos top = lv.getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, new net.minecraft.core.BlockPos(x, 0, z));
+					if (!lv.getBlockState(top).isAir() || !snow.canSurvive(lv, top)) {
+						continue;
+					}
+					int layers = 1 + (int) (2.99 * io.github.w133y.bettersnow.core.Noise.value2(x / 5f, z / 5f, 7));
+					lv.setBlock(top, snow.setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS, layers), 2);
+				}
+			}
+		});
+		context.waitTicks(80);
+		settle(context, sp);
+		for (String[] v : views) {
+			shootMap(context, sp, s, prefix + "winter_" + v[0], v[1]);
+		}
+	}
+
+	/** Waits for chunks to render, but a real map may still be generating far chunks: then just go on. */
+	private static void settle(ClientGameTestContext context, TestSingleplayerContext sp) {
+		try {
+			sp.getConnection().waitForChunksRender();
+		} catch (AssertionError e) {
+			context.waitTicks(20);
+		}
+	}
+
+	private static void shootMap(ClientGameTestContext context, TestSingleplayerContext sp, TestServerContext server, String name, String tp) {
+		server.runCommand("tp @p " + tp);
+		context.waitTicks(30);
+		settle(context, sp);
+		context.waitTicks(5);
+		context.takeScreenshot(TestScreenshotOptions.of(name).withSize(1280, 720).disableCounterPrefix());
+	}
+
+	private static void copyTree(java.nio.file.Path from, java.nio.file.Path to) throws java.io.IOException {
+		try (var paths = java.nio.file.Files.walk(from)) {
+			for (java.nio.file.Path p : (Iterable<java.nio.file.Path>) paths::iterator) {
+				java.nio.file.Path target = to.resolve(from.relativize(p).toString());
+				if (java.nio.file.Files.isDirectory(p)) {
+					java.nio.file.Files.createDirectories(target);
+				} else {
+					java.nio.file.Files.copy(p, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+				}
+			}
+		}
+	}
+
+	/**
+	 * The terrain run under a resource pack (-Ppack=<pack folder>), e.g. a 32 px snow texture:
+	 * the snow grid and every generated snow texture must follow the pack.
+	 */
+	private static void packRun(ClientGameTestContext context, String folder) {
+		java.nio.file.Path from = java.nio.file.Path.of(folder);
+		String name = from.getFileName().toString();
+		java.nio.file.Path to = context.computeOnClient(mc -> mc.gameDirectory.toPath().resolve("resourcepacks").resolve(name));
+		try {
+			copyTree(from, to);
+		} catch (java.io.IOException e) {
+			throw new AssertionError("could not copy the pack", e);
+		}
+		java.util.concurrent.CompletableFuture<?> reload = context.computeOnClient(mc -> {
+			var repo = mc.getResourcePackRepository();
+			repo.reload();
+			java.util.List<String> selected = new java.util.ArrayList<>(repo.getSelectedIds());
+			selected.add("file/" + name);
+			repo.setSelected(selected);
+			mc.options.updateResourcePacks(repo);
+			return mc.reloadResourcePacks();
+		});
+		context.waitFor(mc -> reload.isDone(), 20 * 120);
+		context.waitTicks(20);
+		int[] seen = context.computeOnClient(mc -> new int[]{io.github.w133y.bettersnow.snow.TopProfile.N,
+			io.github.w133y.bettersnow.snow.SnowSprites.fringe[0].sprite().contents().width(),
+			io.github.w133y.bettersnow.snow.SnowSprites.snow.sprite().contents().width()});
+		System.out.println("[bettersnow-test] pack " + name + ": grid " + seen[0] + ", fringe " + seen[1] + " px, snow " + seen[2] + " px");
+		if (seen[0] != seen[2] || seen[1] != seen[2]) {
+			throw new AssertionError("snow grid/textures do not follow the pack: " + java.util.Arrays.toString(seen));
+		}
+		terrainOnly(context);
+	}
+
+	/** Puts the mouse over the settings row of an option (by its translated name). */
+	private static void hoverOption(ClientGameTestContext context, String key) {
+		double[] at = context.computeOnClient(mc -> {
+			String name = net.minecraft.client.resources.language.I18n.get("bettersnow.option." + key);
+			net.minecraft.client.gui.components.AbstractWidget w = findWidget(mc.gui.screen(), name);
+			if (w == null) {
+				throw new AssertionError("no settings row for " + name);
+			}
+			double scale = mc.getWindow().getGuiScale();
+			return new double[]{(w.getX() + w.getWidth() / 2.0) * scale, (w.getY() + w.getHeight() / 2.0) * scale};
+		});
+		context.getInput().setCursorPos(at[0], at[1]);
+	}
+
+	private static net.minecraft.client.gui.components.AbstractWidget findWidget(net.minecraft.client.gui.components.events.ContainerEventHandler c, String name) {
+		for (net.minecraft.client.gui.components.events.GuiEventListener l : c.children()) {
+			if (l instanceof net.minecraft.client.gui.components.AbstractWidget w && w.getMessage().getString().startsWith(name)) {
+				return w;
+			}
+			if (l instanceof net.minecraft.client.gui.components.events.ContainerEventHandler inner) {
+				net.minecraft.client.gui.components.AbstractWidget w = findWidget(inner, name);
+				if (w != null) {
+					return w;
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Only the terrain part of the run (-Pterrain), for quicker checks. */
+	private static void terrainOnly(ClientGameTestContext context) {
+		context.runOnClient(mc -> {
+			if (!mc.gui.hud.isHidden()) mc.gui.hud.toggle();
+			mc.options.renderDistance().set(6);
+		});
+		try (TestSingleplayerContext sp = context.worldBuilder().create()) {
+			TestServerContext s = sp.getServer();
+			sp.getConnection().waitForChunksRender();
+			cmd(s, "time set 6000");
+			cmd(s, "weather clear");
+			cmd(s, "gamemode spectator @a");
+			terrain(context, sp, s);
+		}
+	}
+
+	private static final int TX = 30, TZ = -6, VX = 60;
+
+	/**
+	 * Uneven ground: a stepped hill with a slab and stairs, a field of snow layers of three
+	 * heights with a fence across it and plants in it, a wall and a small tree. Built once in a
+	 * snowy biome (real snow, animations of every kind) and once in plains (virtual snowfall).
+	 */
+	private static void buildTerrain(TestServerContext s, int ox, int oz, boolean layers) {
+		cmd(s, "fill " + (ox - 2) + " " + Y + " " + (oz - 2) + " " + (ox + 16) + " " + (Y + 8) + " " + (oz + 15) + " air");
+		cmd(s, "fill " + ox + " " + Y + " " + oz + " " + (ox + 4) + " " + Y + " " + (oz + 12) + " grass_block");
+		cmd(s, "fill " + (ox + 1) + " " + (Y + 1) + " " + (oz + 2) + " " + (ox + 3) + " " + (Y + 1) + " " + (oz + 10) + " grass_block");
+		cmd(s, "fill " + (ox + 2) + " " + (Y + 2) + " " + (oz + 4) + " " + (ox + 2) + " " + (Y + 2) + " " + (oz + 8) + " stone");
+		set(s, ox + 4, Y + 1, oz + 3, "stone_slab[type=bottom]");
+		set(s, ox + 4, Y + 1, oz + 5, "oak_stairs[facing=west]");
+		set(s, ox + 3, Y + 2, oz + 2, "oak_fence[west=true]");
+		set(s, ox + 2, Y + 2, oz + 2, "oak_fence[east=true,west=true]");
+		set(s, ox + 1, Y + 2, oz + 2, "oak_fence[east=true]");
+		if (layers) {
+			cmd(s, "fill " + (ox + 6) + " " + Y + " " + oz + " " + (ox + 12) + " " + Y + " " + (oz + 3) + " snow[layers=2]");
+			cmd(s, "fill " + (ox + 6) + " " + Y + " " + (oz + 4) + " " + (ox + 12) + " " + Y + " " + (oz + 7) + " snow[layers=4]");
+			cmd(s, "fill " + (ox + 6) + " " + Y + " " + (oz + 8) + " " + (ox + 12) + " " + Y + " " + (oz + 11) + " snow[layers=6]");
+			set(s, ox + 11, Y, oz + 6, "air");
+			set(s, ox + 7, Y, oz + 5, "fern");
+			set(s, ox + 11, Y, oz + 1, "poppy");
+			set(s, ox + 7, Y, oz + 9, "short_grass");
+		}
+		for (int z = oz; z <= oz + 11; z++) {
+			String props = (z > oz ? "north=true" : "") + (z > oz && z < oz + 11 ? "," : "") + (z < oz + 11 ? "south=true" : "");
+			set(s, ox + 9, Y, z, "oak_fence[" + props + "]");
+		}
+		cmd(s, "fill " + (ox + 5) + " " + Y + " " + (oz + 9) + " " + (ox + 5) + " " + Y + " " + (oz + 11) + " cobblestone_wall");
+		cmd(s, "fill " + (ox + 13) + " " + Y + " " + (oz + 12) + " " + (ox + 13) + " " + (Y + 2) + " " + (oz + 12) + " oak_log");
+		cmd(s, "fill " + (ox + 12) + " " + (Y + 3) + " " + (oz + 11) + " " + (ox + 14) + " " + (Y + 4) + " " + (oz + 13) + " oak_leaves[persistent=true]");
+	}
+
+	private static String at(int ox, double x, double y, double z, double yaw, double pitch) {
+		return (ox + x) + " " + (Y + y) + " " + (TZ + z) + " " + yaw + " " + pitch;
+	}
+
+	/** Animations on uneven ground, real snow and virtual snowfall. */
+	private static void terrain(ClientGameTestContext context, TestSingleplayerContext sp, TestServerContext s) {
+		cmd(s, "fillbiome " + (TX - 4) + " -64 " + (TZ - 4) + " " + (TX + 18) + " -40 " + (TZ + 18) + " minecraft:snowy_plains");
+		buildTerrain(s, TX, TZ, true);
+		buildTerrain(s, VX, TZ, false);
+		context.waitTicks(60);
+		String wide = at(TX, 7, 5.5, -6, 0, 35), hill = at(TX, 7.5, 3.2, 6.5, 90, 28), field = at(TX, 9.5, 2.4, 2.5, 0, 38);
+		shoot(context, sp, s, "t_wide", wide);
+		shoot(context, sp, s, "t_hill", hill);
+		shoot(context, sp, s, "t_field", field);
+		shoot(context, sp, s, "t_fence_close", at(TX, 10.4, 1.4, 4.6, 40, 30));
+		shoot(context, sp, s, "t_hill_fence", at(TX, 2, 3.6, -1.2, 0, 35));
+		shoot(context, sp, s, "t_tree", at(TX, 15.5, 2.2, 8.5, 40, 25));
+
+		// A snow layer (vanilla block) lands on the capped hill step, rises, then goes: the fringe below follows.
+		shoot(context, sp, s, "t_anim_before", hill);
+		set(s, TX + 3, Y + 2, TZ + 9, "snow[layers=3]");
+		frames(context, "t_layer", 12, 18, 30);
+		context.waitTicks(60);
+		set(s, TX + 3, Y + 2, TZ + 9, "snow[layers=6]");
+		frames(context, "t_layer_up", 20);
+		context.waitTicks(80);
+		set(s, TX + 3, Y + 2, TZ + 9, "air");
+		frames(context, "t_layer_melt", 15, 25);
+		context.waitTicks(80);
+		snap(context, sp, "t_layer_gone");
+
+		// A block placed on the hill: its cap and drape settle in.
+		set(s, TX + 4, Y + 1, TZ + 8, "cobblestone");
+		frames(context, "t_block", 15, 25);
+		context.waitTicks(80);
+
+		// A fence put into the gap in the layered field: flat snow inside it settles at the layers' height.
+		cmd(s, "tp @p " + field);
+		context.waitTicks(10);
+		set(s, TX + 11, Y, TZ + 6, "oak_fence");
+		frames(context, "t_phantom", 15, 30);
+		context.waitTicks(80);
+		snap(context, sp, "t_phantom_done");
+		set(s, TX + 11, Y, TZ + 6, "air");
+		frames(context, "t_phantom_melt", 20);
+		context.waitTicks(80);
+
+		// Virtual snowfall over the same ground in plains.
+		context.runOnClient(mc -> {
+			io.github.w133y.bettersnow.config.BetterSnowConfig cfg = io.github.w133y.bettersnow.config.BetterSnowConfig.get().copy();
+			cfg.temperatureOffset = -0.8f;
+				cfg.virtualSnow = true;
+			io.github.w133y.bettersnow.config.BetterSnowConfig.set(cfg);
+		});
+		String vwide = at(VX, 7, 5.5, -6, 0, 35), vclose = at(VX, 10.4, 1.4, 4.6, 40, 30), vhill = at(VX, 7.5, 3.2, 6.5, 90, 28);
+		if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("immersivevfx")) {
+			// ImmersiveVFX support: its weather must see a snowy biome where virtual snow falls.
+			context.runOnClient(mc -> {
+				try {
+					var biomes = mc.level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BIOME);
+					java.lang.reflect.Method of = Class.forName("com.shinyflvres.immersivevfx.profile.BedrockTags")
+						.getMethod("of", net.minecraft.core.Holder.class);
+					Object plains = of.invoke(null, biomes.getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS));
+					Object snowy = of.invoke(null, biomes.getOrThrow(net.minecraft.world.level.biome.Biomes.SNOWY_PLAINS));
+					System.out.println("[bettersnow-test] ivfx plains tags " + plains + " snowy " + snowy
+						+ " placement hook " + io.github.w133y.bettersnow.compat.ImmersiveVfxCompat.placementHooked());
+					if (!plains.equals(snowy) || !io.github.w133y.bettersnow.compat.ImmersiveVfxCompat.placementHooked()) {
+						throw new AssertionError("ImmersiveVFX support is not active");
+					}
+				} catch (ReflectiveOperationException e) {
+					throw new AssertionError(e);
+				}
+			});
+		}
+		shoot(context, sp, s, "v_before", vwide);
+		context.runOnClient(mc -> io.github.w133y.bettersnow.Profiling.reset());
+		cmd(s, "weather rain");
+		ramp(context, 0f, 0.5f, 80, sp, "v_grow_mid");
+		context.waitTicks(30);
+		snap(context, sp, "v_50");
+		ramp(context, 0.5f, 0.9f, 60, sp, null);
+		context.waitTicks(30);
+		snap(context, sp, "v_90");
+		context.runOnClient(mc -> System.out.println("[bettersnow-test] profile virtual snowfall: " + io.github.w133y.bettersnow.Profiling.report()));
+		shoot(context, sp, s, "v_close", vclose);
+		shoot(context, sp, s, "v_hill", vhill);
+		shoot(context, sp, s, "v_tree", at(VX, 15.5, 2.2, 8.5, 40, 25));
+		// Clear night: the snow just lies there.
+		cmd(s, "weather clear");
+		cmd(s, "time set 18000");
+		float[] night = new float[2];
+		context.waitTicks(60);
+		context.runOnClient(mc -> night[0] = io.github.w133y.bettersnow.virtual.VirtualSnow.amount());
+		context.waitTicks(120);
+		context.runOnClient(mc -> night[1] = io.github.w133y.bettersnow.virtual.VirtualSnow.amount());
+		System.out.println("[bettersnow-test] night melt: " + night[0] + " -> " + night[1]);
+		if (night[1] < night[0] - 1e-4f) {
+			throw new AssertionError("virtual snow melted at night: " + night[0] + " -> " + night[1]);
+		}
+		cmd(s, "time set 6000");
+		cmd(s, "tp @p " + vclose);
+		context.waitTicks(10);
+		ramp(context, 0.9f, 0.3f, 80, sp, "v_melt_close");
+		cmd(s, "tp @p " + vwide);
+		ramp(context, 0.3f, 0f, 60, sp, "v_melt_wide");
+		context.runOnClient(mc -> {
+			io.github.w133y.bettersnow.config.BetterSnowConfig.set(new io.github.w133y.bettersnow.config.BetterSnowConfig());
+			io.github.w133y.bettersnow.virtual.VirtualSnow.setForTesting(mc.level, 0f);
+		});
+		context.waitTicks(40);
+	}
+
+	/** Screenshots at the given tick offsets after a change, named name_a, name_b, ... */
+	private static void frames(ClientGameTestContext context, String name, int... ticks) {
+		int done = 0;
+		for (int i = 0; i < ticks.length; i++) {
+			context.waitTicks(ticks[i] - done);
+			done = ticks[i];
+			context.takeScreenshot(TestScreenshotOptions.of(name + "_" + (char) ('a' + i)).withSize(1280, 720).disableCounterPrefix());
+		}
+	}
+
+	private static void say(TestServerContext s, String text) {
+		cmd(s, "title @a subtitle \"" + text + "\"");
+		cmd(s, "title @a title \"\"");
+	}
+
+	private static void hold(ClientGameTestContext context, TestServerContext s, String pose, int ticks) {
+		cmd(s, "tp @p " + pose);
+		context.waitTicks(ticks);
+	}
+
+	/** Moves the camera smoothly between two "x y z yaw pitch" poses; returns the end pose. */
+	private static String fly(ClientGameTestContext context, TestServerContext s, String from, String to, int ticks) {
+		double[] a = pose(from), b = pose(to);
+		for (int i = 1; i <= ticks; i++) {
+			double t = i / (double) ticks;
+			t = t * t * (3 - 2 * t);
+			StringBuilder c = new StringBuilder("tp @p");
+			for (int k = 0; k < 5; k++) c.append(' ').append(a[k] + (b[k] - a[k]) * t);
+			cmd(s, c.toString());
+			context.waitTick();
+		}
+		return to;
+	}
+
+	private static double[] pose(String p) {
+		String[] v = p.split(" ");
+		double[] r = new double[5];
+		for (int i = 0; i < 5; i++) r[i] = Double.parseDouble(v[i]);
+		return r;
 	}
 
 	/** Moves the virtual snow level linearly over some ticks; screenshots halfway if named. */
@@ -214,7 +892,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 		{"walls_close", "3.5 -58.6 2.2 0 28"},
 		{"stairs_close", "-3 -58.4 5.6 0 32"},
 		{"misc_close", "3.5 -58.4 5.6 0 32"},
-		{"phantom_close", "0 -58.3 9.0 0 35"},
+		{"plants_close", "0 -58.3 9.0 0 35"},
 		{"cliff", "16.5 -56.5 2.5 45 22"},
 		{"icicles", "-12 -58.6 2.5 0 -8"},
 		{"icicles_close", "-12 -59.4 3.4 0 -12"},
@@ -266,7 +944,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 		set(s, 5, Y, 8, "chain");
 		set(s, 6, Y, 8, "cauldron");
 
-		// Row 3 (z = 11..15): real snow ground with plants and a fence inside (phantom snow).
+		// Row 3 (z = 11..15): real snow ground with plants and a fence standing in it.
 		cmd(s, "fill -6 " + Y + " 11 6 " + Y + " 15 snow[layers=1]");
 		set(s, -4, Y, 12, "short_grass");
 		set(s, -3, Y, 13, "poppy");

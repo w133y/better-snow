@@ -51,7 +51,11 @@ public final class Climate {
 
 	/** Biome temperature at a position including height cooling, without the configured offset. */
 	public static float baseTemperature(BlockAndTintGetter level, BlockPos pos) {
-		int c = sample(level, pos);
+		return baseTemperature(sample(level, pos), pos);
+	}
+
+	/** {@link #baseTemperature} from an already taken sample (each sample is a biome lookup). */
+	private static float baseTemperature(int c, BlockPos pos) {
 		if (c == -1) {
 			return 2f;
 		}
@@ -70,13 +74,30 @@ public final class Climate {
 	}
 
 	public static boolean hasPrecipitation(BlockAndTintGetter level, BlockPos pos) {
-		int c = sample(level, pos);
+		return hasPrecipitation(sample(level, pos));
+	}
+
+	private static boolean hasPrecipitation(int c) {
 		return c != -1 && ((c >> 8) & 0xFF) >= 128;
 	}
 
 	/** Vanilla snow climate: snow lies here permanently, so decorations are permanent too. */
 	public static boolean naturallySnowy(BlockAndTintGetter level, BlockPos pos) {
-		return hasPrecipitation(level, pos) && baseTemperature(level, pos) < SNOW_THRESHOLD;
+		int c = sample(level, pos);
+		return hasPrecipitation(c) && baseTemperature(c, pos) < SNOW_THRESHOLD;
+	}
+
+	/** Rain here, but this mod shows snow (see {@link #virtualSnowfall}), from one sample. */
+	private static boolean virtualSnowfall(int c, BlockPos pos) {
+		if (!hasPrecipitation(c)) {
+			return false;
+		}
+		float t = baseTemperature(c, pos);
+		if (t < SNOW_THRESHOLD) {
+			return false; // naturally snowy
+		}
+		BetterSnowConfig cfg = BetterSnowConfig.get();
+		return cfg.snowEverywhere || t + cfg.temperatureOffset < SNOW_THRESHOLD;
 	}
 
 	/**
@@ -84,18 +105,16 @@ public final class Climate {
 	 * or the "snow everywhere" mode. Snow here is virtual: drawn by the client only.
 	 */
 	public static boolean virtualSnowfall(BlockAndTintGetter level, BlockPos pos) {
-		if (!hasPrecipitation(level, pos) || naturallySnowy(level, pos)) {
-			return false;
-		}
-		return BetterSnowConfig.get().snowEverywhere || temperature(level, pos) < SNOW_THRESHOLD;
+		return virtualSnowfall(sample(level, pos), pos);
 	}
 
 	/** True where this mod shows snow decoration right now. */
 	public static boolean snowyAt(BlockAndTintGetter level, BlockPos pos) {
-		if (naturallySnowy(level, pos)) {
+		int c = sample(level, pos);
+		if (hasPrecipitation(c) && baseTemperature(c, pos) < SNOW_THRESHOLD) {
 			return true;
 		}
 		return VirtualSnow.amount() > 0f && BetterSnowConfig.get().virtualSnow
-			&& VirtualSnow.coversColumn(pos.getX(), pos.getZ()) && virtualSnowfall(level, pos);
+			&& VirtualSnow.coversColumn(pos.getX(), pos.getZ()) && virtualSnowfall(c, pos);
 	}
 }

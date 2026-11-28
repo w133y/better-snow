@@ -108,13 +108,16 @@ public final class Fringe {
 			if (!snowyEdge(p, d, plane, minA, maxA, top)) {
 				continue;
 			}
-			int variant = (int) Long.remainderUnsigned(Noise.hash(pos.getX(), pos.getY(), pos.getZ(), 31 + d.ordinal()), mats.length);
+			long r = Noise.hash(pos.getX(), pos.getY(), pos.getZ(), 31 + d.ordinal());
+			int variant = (int) Long.remainderUnsigned(r, mats.length);
+			boolean mirror = (r & 8) != 0;
 			float ox = d.getStepX() * OFFSET, oz = d.getStepZ() * OFFSET;
 			for (int i = 0; i < 4; i++) {
 				float x = col.pos[b + i * 3], y = col.pos[b + i * 3 + 1], z = col.pos[b + i * 3 + 2];
 				e.pos(i, x + ox, y, z + oz);
 				float along = d.getAxis() == Direction.Axis.X ? z : x;
 				float u = d == Direction.NORTH || d == Direction.EAST ? 1f - along : along;
+				u = mirror ? 1f - u : u;
 				e.uv(i, u, Math.min(1f, top - y));
 			}
 			e.color(-1, -1, -1, -1);

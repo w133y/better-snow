@@ -1,0 +1,8 @@
+{
+	"required": false,
+	"package": "io.github.w133y.bettersnow.mixincompat",
+	"plugin": "io.github.w133y.bettersnow.mixincompat.CompatMixinPlugin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["ImmersiveVfxTagsMixin"],
+	"injectors": { "defaultRequire": 0 }
+}

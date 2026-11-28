@@ -18,19 +18,26 @@ import net.minecraft.world.level.block.SupportType;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Icicles along snowy eaves, drawn as flat crossed sprites (like vanilla 26.4 icicles and
- * pointed dripstone). Placement, size and sprite come from position noise; length grows with
- * how much snow has piled up (meltwater from more snow feeds longer icicles).
+ * Icicles along snowy eaves, drawn as flat sprites (like vanilla 26.4 icicles and pointed
+ * dripstone). They hang right at the edge: two planes run along the eave, crossing at a shallow
+ * angle so they still show from the side without sticking out past the edge. Placement, size
+ * and sprite come from position noise; length grows with how much snow has piled up
+ * (meltwater from more snow feeds longer icicles).
  */
 public final class Icicles {
 	public static final int MAX_PER_BLOCK = 2;
-	private static final float DIAG = (float) Math.sqrt(0.5);
+	/** Half the angle between the two planes of an icicle; both run close to the eave line. */
+	private static final float CROSS = (float) Math.toRadians(14);
+	private static final float CROSS_COS = (float) Math.cos(CROSS), CROSS_SIN = (float) Math.sin(CROSS);
 
 	private Icicles() {
 	}
 
-	/** One sprite: centre (block-local x/z), half width and length in blocks, sprite variant. */
-	public record Icicle(float x, float z, float halfWidth, float length, int variant) {
+	/**
+	 * One sprite: centre (block-local x/z), half width and length in blocks, sprite variant, and
+	 * whether the eave runs along x (north/south side) or along z.
+	 */
+	public record Icicle(float x, float z, float halfWidth, float length, int variant, boolean alongX) {
 	}
 
 	private static Direction openSide(BlockAndTintGetter level, BlockPos pos) {
@@ -70,12 +77,14 @@ public final class Icicles {
 		// Longer icicles when more snow has piled up: SETTLED..1 -> 0.55..1.
 		float growth = 0.55f + 0.45f * (NaturalSnow.level() - NaturalSnow.SETTLED) / (1f - NaturalSnow.SETTLED);
 		for (int i = 0; i < count; i++) {
+			float hw0 = 0.24f + 0.14f * Noise.hash01(x, y, z, 43 + i);
 			float along = (i + 0.25f + 0.5f * Noise.hash01(x, y, z, 23 + i)) / count;
-			float inset = (2.5f + 2f * Noise.hash01(x, y, z, 19 + i)) / 16f;
+			// Just inside the edge: the shallow cross reaches hw * sin(CROSS) out, never past it.
+			float inset = hw0 * CROSS_SIN + (0.5f + 0.75f * Noise.hash01(x, y, z, 19 + i)) / 16f;
 			// Smooth world-space noise keeps neighbouring eaves similar, with occasional long ones.
 			float n = Noise.value2(x * 0.45f + along, z * 0.45f + along, 37);
 			float len = (0.35f + 0.75f * n * n + (Noise.hash01(x, y, z, 41 + i) < 0.12f ? 0.3f : 0f)) * growth;
-			float hw = (0.24f + 0.14f * Noise.hash01(x, y, z, 43 + i)) * (0.75f + 0.25f * growth);
+			float hw = hw0 * (0.75f + 0.25f * growth);
 			float px, pz;
 			switch (side) {
 				case NORTH -> { px = along; pz = inset; }
@@ -84,7 +93,7 @@ public final class Icicles {
 				default -> { px = 1f - inset; pz = along; }
 			}
 			int variant = (int) Long.remainderUnsigned(Noise.hash(x, y, z, 53 + i), 4);
-			out[i] = new Icicle(px, pz, hw, Math.min(len, 1.3f), variant);
+			out[i] = new Icicle(px, pz, hw, Math.min(len, 1.3f), variant, side.getAxis() == Direction.Axis.Z);
 		}
 		return count;
 	}
@@ -100,10 +109,19 @@ public final class Icicles {
 		int light = LightCoordsUtil.pack(level.getBrightness(LightLayer.BLOCK, below), level.getBrightness(LightLayer.SKY, below));
 		for (int k = 0; k < n; k++) {
 			Icicle ic = ics[k];
-			float d = ic.halfWidth() * DIAG;
-			// Two crossed planes on the diagonals, each drawn from both sides.
-			plane(e, mats[ic.variant()], ic.x() - d, ic.z() - d, ic.x() + d, ic.z() + d, ic.length(), light);
-			plane(e, mats[ic.variant()], ic.x() - d, ic.z() + d, ic.x() + d, ic.z() - d, ic.length(), light);
+			float da = ic.halfWidth() * CROSS_COS, dn = ic.halfWidth() * CROSS_SIN;
+			// Mirroring one sprite or the other gives each icicle its own outline.
+			if (Noise.hash01(pos.getX(), pos.getY(), pos.getZ(), 59 + k) < 0.5f) {
+				da = -da;
+			}
+			// Two planes along the eave crossing at a shallow angle, each drawn from both sides.
+			if (ic.alongX()) {
+				plane(e, mats[ic.variant()], ic.x() - da, ic.z() - dn, ic.x() + da, ic.z() + dn, ic.length(), light);
+				plane(e, mats[ic.variant()], ic.x() - da, ic.z() + dn, ic.x() + da, ic.z() - dn, ic.length(), light);
+			} else {
+				plane(e, mats[ic.variant()], ic.x() - dn, ic.z() - da, ic.x() + dn, ic.z() + da, ic.length(), light);
+				plane(e, mats[ic.variant()], ic.x() + dn, ic.z() - da, ic.x() - dn, ic.z() + da, ic.length(), light);
+			}
 		}
 	}
 

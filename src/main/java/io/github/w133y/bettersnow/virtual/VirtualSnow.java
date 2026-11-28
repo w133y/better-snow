@@ -11,6 +11,7 @@ import io.github.w133y.bettersnow.snow.SnowRules;
 import io.github.w133y.bettersnow.snow.SnowSprites;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
@@ -42,10 +43,14 @@ import java.nio.file.Path;
  * changes, so patches spread and shrink one pixel at a time. Once the
  * level has been still for a moment it is baked back into the chunk mesh with the very same
  * geometry. Outside the zone the chunk mesh follows the level in small steps.
+ *
+ * <p>The live zone is kept per block column: a column's snow only changes shape while the level
+ * passes through the onsets of its own pixels, so each step rebuilds just the columns whose
+ * band the level crossed; the rest keep their geometry.
  */
 public final class VirtualSnow {
 	private static final float GROW_PER_TICK = 1f / (20 * 180);
-	private static final float MELT_PER_TICK = 1f / (20 * 240);
+	private static final float MELT_PER_TICK = 1f / (20 * 160);
 	/** Level change after which the far (static) area is re-meshed. */
 	private static final float FAR_STEP = 1f / 48f;
 	private static final int LIVE_RADIUS = 28;
@@ -64,10 +69,57 @@ public final class VirtualSnow {
 	private static int stillTicks;
 	private static int overlap;
 	private static String loadedKey;
-	/** Live model caps: one mesh, with per-block (quad end index, light, x, y, z). */
-	private static final net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableMesh CAPS =
+	/** Live zone geometry per block column (main thread only). */
+	private static final Long2ObjectOpenHashMap<Col> COLS = new Long2ObjectOpenHashMap<>();
+	/** Set from any thread to drop every cached column (sprites or settings changed). */
+	private static volatile boolean dropCols;
+	/** Some columns were marked for a rebuild by a block change. */
+	private static boolean pending;
+	/** Which sixteenth of the zone the periodic refresh rebuilds next (catches missed changes). */
+	private static int sweep;
+	private static final net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableMesh BUILD =
 		net.fabricmc.fabric.api.client.renderer.v1.Renderer.get().mutableMesh();
-	private static final IntArrayList CAP_ENDS = new IntArrayList();
+	private static final IntArrayList BUILD_BLOCKS = new IntArrayList(), BUILD_ENDS = new IntArrayList();
+	private static final float[] ONSETS = new float[SnowField.GRID * SnowField.GRID];
+	private static final int[] NONE = new int[0];
+	/** Ints per stored quad: block index, normal x/y/z, then x, y, z, u, v, colour per vertex. */
+	private static final int QUAD_INTS = 4 + 4 * 6;
+	/** Blocks of the column being built that can hold live snow at all. */
+	private static int eligible;
+	/** The column being built has snow at the current level. */
+	private static boolean covered;
+
+	/** One block column of the live zone. */
+	private static final class Col {
+		final int x, z;
+		/** Levels between which this column's snow changes shape: below there is none, above all of it. */
+		final float lo, hi;
+		/** Level the geometry was built at; NaN when it needs a (re)build. */
+		float built = Float.NaN;
+		/** Nothing here can hold snow (water, no top surface, another climate): the level does not matter. */
+		boolean inert;
+		/** Per block: x, y, z, light. */
+		int[] blocks = NONE;
+		/** See {@link #QUAD_INTS}; floats as raw bits, colours already shaded. */
+		int[] quads = NONE;
+
+		Col(int x, int z) {
+			this.x = x;
+			this.z = z;
+			SnowField.onsetGrid(x, z, ONSETS);
+			float min = 1f, max = 0f;
+			for (float v : ONSETS) {
+				min = Math.min(min, v);
+				max = Math.max(max, v);
+			}
+			lo = SnowField.firstLevel(min) - 1e-4f;
+			hi = SnowField.coveredLevel(max) + 1e-3f;
+		}
+
+		boolean changesBetween(float a, float b) {
+			return Math.min(a, b) <= hi && Math.max(a, b) >= lo;
+		}
+	}
 
 	private VirtualSnow() {
 	}
@@ -125,9 +177,9 @@ public final class VirtualSnow {
 		boolean falling = cfg.virtualSnow && level.isRaining() && Climate.virtualSnowfall(level, at);
 		if (falling) {
 			raw = Math.min(1f, raw + GROW_PER_TICK * level.getRainLevel(1f));
-		} else if (raw > 0f && !level.isRaining()) {
-			// Sun melts faster than an overcast sky.
-			raw = Math.max(0f, raw - MELT_PER_TICK * (level.isBrightOutside() ? 1.5f : 0.6f));
+		} else if (raw > 0f && !level.isRaining() && level.isBrightOutside()) {
+			// Only the daytime sun melts it: on a clear night the snow just lies there.
+			raw = Math.max(0f, raw - MELT_PER_TICK);
 		}
 		if (!cfg.virtualSnow) {
 			raw = 0f;
@@ -173,9 +225,37 @@ public final class VirtualSnow {
 			overlap = BAKE_OVERLAP_TICKS;
 			BetterSnow.remeshLoaded();
 		}
-		if ((live || overlap > 0) && (Math.abs(raw - liveDrawn) >= LIVE_STEP || liveDrawn < 0f || (level.getGameTime() & 15) == 0)) {
-			rebuildLive(level);
+		if (live || overlap > 0) {
+			rebuildLive(level, level.getGameTime());
+		} else if (!COLS.isEmpty()) {
+			COLS.clear(); // all baked: the chunk meshes have it
 		}
+	}
+
+	/** A block changed: columns whose snow may depend on it are rebuilt on the next step. */
+	public static void onBlockChanged(BlockPos pos) {
+		if (COLS.isEmpty()) {
+			return;
+		}
+		// Drift looks two blocks sideways; the fringe and plants standing in snow one.
+		for (int dx = -2; dx <= 2; dx++) {
+			for (int dz = -2; dz <= 2; dz++) {
+				Col c = COLS.get(key(pos.getX() + dx, pos.getZ() + dz));
+				if (c != null) {
+					c.built = Float.NaN;
+					pending = true;
+				}
+			}
+		}
+	}
+
+	/** Drops every cached live column (any thread): sprites or settings changed. */
+	public static void invalidate() {
+		dropCols = true;
+	}
+
+	private static long key(int x, int z) {
+		return ((long) x << 32) | (z & 0xFFFFFFFFL);
 	}
 
 	private static void startLive(ClientLevel level, BlockPos player) {
@@ -192,51 +272,172 @@ public final class VirtualSnow {
 			SectionPos.blockToSectionCoord(cx + r), level.getMaxSectionY(), SectionPos.blockToSectionCoord(cz + r));
 	}
 
-	/** Rebuilds the live layer at the exact current level (main thread). */
-	private static void rebuildLive(ClientLevel level) {
-		CAPS.clear();
-		CAP_ENDS.clear();
+	/** Brings the live layer to the exact current level (main thread). */
+	private static void rebuildLive(ClientLevel level, long tick) {
+		long t0 = io.github.w133y.bettersnow.Profiling.ON ? System.nanoTime() : 0;
+		rebuildLiveTimed(level, tick);
+		if (io.github.w133y.bettersnow.Profiling.ON) {
+			long dt = System.nanoTime() - t0;
+			io.github.w133y.bettersnow.Profiling.LIVE_NANOS.addAndGet(dt);
+			io.github.w133y.bettersnow.Profiling.LIVE_MAX.accumulateAndGet(dt, Math::max);
+			io.github.w133y.bettersnow.Profiling.LIVE_CALLS.incrementAndGet();
+		}
+	}
+
+	/**
+	 * Each tick visits an eighth of the zone (so the work is spread evenly, with no spikes) and
+	 * rebuilds the visited columns whose snow changed shape since they were built; new or
+	 * invalidated columns are built right away.
+	 */
+	private static void rebuildLiveTimed(ClientLevel level, long tick) {
+		if (dropCols) {
+			dropCols = false;
+			COLS.clear();
+		}
 		liveDrawn = raw;
-		if (raw <= 0f) {
-			return;
+		int slice = (int) (tick & 7);
+		// Every column is rebuilt from scratch once in a while: chunk loads, biome edits and far
+		// torches are caught without listening for each of them.
+		int sweepAt = (int) (tick >> 3) & 31;
+		if (slice == 0 && sweepAt == 0) {
+			// Forget columns well outside the zone.
+			COLS.values().removeIf(c -> Math.abs(c.x - liveX) > LIVE_RADIUS + 16 || Math.abs(c.z - liveZ) > LIVE_RADIUS + 16);
 		}
 		BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
 		for (int x = liveX - LIVE_RADIUS; x <= liveX + LIVE_RADIUS; x++) {
 			for (int z = liveZ - LIVE_RADIUS; z <= liveZ + LIVE_RADIUS; z++) {
-				if (!SnowField.columnCovered(x, z, raw)) {
+				long k = key(x, z);
+				Col c = COLS.get(k);
+				if (c == null) {
+					c = new Col(x, z);
+					COLS.put(k, c);
+				}
+				if (Float.isNaN(c.built)) {
+					build(level, c, p);
 					continue;
 				}
-				p.set(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) - 1, z);
-				BlockState st = level.getBlockState(p);
-				// Fences, plants and the like stand in the snow: snow lies on them and on the ground below.
-				for (int k = 0; k < 3; k++) {
-					if (SnowRules.virtualSurfaceAllowed(level, p, st)) {
-						liveCap(level, p.immutable(), st);
-					}
-					if (k == 2 || !SnowRules.isPhantomHost(st)) {
-						break;
-					}
-					p.move(Direction.DOWN);
-					st = level.getBlockState(p);
+				int h = x * 7 + z * 13;
+				if ((h & 7) != slice) {
+					continue;
+				}
+				if (((h >> 3) & 31) == sweepAt || (c.built != raw && c.changesBetween(c.built, raw) && !c.inert)) {
+					build(level, c, p);
+				} else {
+					relight(level, c, p);
 				}
 			}
 		}
 	}
 
-	/** Flat snow on one block top for the live layer, shaped by the exact level. */
-	private static void liveCap(ClientLevel level, BlockPos pos, BlockState st) {
-		io.github.w133y.bettersnow.snow.SnowMesher.emitCap(CAPS.emitter(), level, pos, SnowRules.profileOf(st), 1f, 0f, raw, null);
+	/** Snow of one column at the exact current level. */
+	private static void build(ClientLevel level, Col c, BlockPos.MutableBlockPos p) {
+		if (io.github.w133y.bettersnow.Profiling.ON) {
+			io.github.w133y.bettersnow.Profiling.LIVE_BUILDS.incrementAndGet();
+		}
+		c.built = raw;
+		BUILD.clear();
+		BUILD_BLOCKS.clear();
+		BUILD_ENDS.clear();
+		eligible = 0;
+		int x = c.x, z = c.z;
+		covered = raw > 0f && SnowField.columnCovered(x, z, raw);
+		p.set(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) - 1, z);
+		BlockState st = level.getBlockState(p);
+		if (st.is(net.minecraft.tags.BlockTags.LEAVES)) {
+			// The canopy itself gets snow; with snow under trees, so does the ground below it.
+			liveCap(level, p, st);
+			if (BetterSnowConfig.get().snowUnderTrees) {
+				p.set(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 1, z);
+				liveColumn(level, p, level.getBlockState(p));
+			}
+		} else {
+			liveColumn(level, p, st);
+		}
+		c.inert = eligible == 0;
+		c.blocks = BUILD_BLOCKS.isEmpty() ? NONE : BUILD_BLOCKS.toIntArray();
+		if (BUILD_ENDS.isEmpty()) {
+			c.quads = NONE;
+			return;
+		}
+		int[] q = new int[BUILD.size() * QUAD_INTS];
+		int[] at = {0, 0};
+		BUILD.forEach(v -> {
+			while (at[0] >= BUILD_ENDS.getInt(at[1])) {
+				at[1]++;
+			}
+			int o = at[0]++ * QUAD_INTS;
+			org.joml.Vector3fc n = v.faceNormal();
+			float shade = n.y() > 0.5f ? 1f : n.y() < -0.5f ? 0.5f : Math.abs(n.x()) > Math.abs(n.z()) ? 0.6f : 0.8f;
+			q[o] = at[1];
+			q[o + 1] = Float.floatToRawIntBits(n.x());
+			q[o + 2] = Float.floatToRawIntBits(n.y());
+			q[o + 3] = Float.floatToRawIntBits(n.z());
+			for (int i = 0; i < 4; i++) {
+				int w = o + 4 + i * 6;
+				q[w] = Float.floatToRawIntBits(v.x(i));
+				q[w + 1] = Float.floatToRawIntBits(v.y(i));
+				q[w + 2] = Float.floatToRawIntBits(v.z(i));
+				q[w + 3] = Float.floatToRawIntBits(v.u(i));
+				q[w + 4] = Float.floatToRawIntBits(v.v(i));
+				q[w + 5] = ARGB.scaleRGB(v.color(i), shade);
+			}
+		});
+		c.quads = q;
+	}
+
+	/** Fences, plants and the like stand in the snow: snow lies on them and on the ground below. */
+	private static void liveColumn(ClientLevel level, BlockPos.MutableBlockPos p, BlockState st) {
+		for (int k = 0; k < 3; k++) {
+			liveCap(level, p, st);
+			if (k == 2 || !SnowRules.isPhantomHost(st)) {
+				break;
+			}
+			p.move(Direction.DOWN);
+			st = level.getBlockState(p);
+		}
+	}
+
+	/**
+	 * Flat snow on one block top for the live layer, shaped by the exact level. Only caps the
+	 * chunk mesh leaves out (see SnowyModel): drifted snow under overhangs and snow around
+	 * plants standing in real snow stay in the chunk mesh.
+	 */
+	private static void liveCap(ClientLevel level, BlockPos.MutableBlockPos pos, BlockState st) {
+		if (!SnowRules.virtualSurfaceAllowed(level, pos, st) || SnowRules.groundUnderPhantom(level, pos)
+			|| SnowRules.topReach(level, pos, st) < 1f) {
+			return;
+		}
+		eligible++;
+		if (!covered) {
+			return;
+		}
+		int before = BUILD.size();
+		io.github.w133y.bettersnow.snow.SnowMesher.emitCap(BUILD.emitter(), level, pos, SnowRules.profileOf(st), 1f, 0f, raw, null, true, true);
+		if (BUILD.size() == before) {
+			return;
+		}
+		BUILD_BLOCKS.add(pos.getX());
+		BUILD_BLOCKS.add(pos.getY());
+		BUILD_BLOCKS.add(pos.getZ());
+		BUILD_BLOCKS.add(lightAbove(level, pos));
+		BUILD_ENDS.add(BUILD.size());
+	}
+
+	private static int lightAbove(ClientLevel level, BlockPos pos) {
 		BlockPos up = pos.above();
-		int light = LightCoordsUtil.pack(level.getBrightness(LightLayer.BLOCK, up), level.getBrightness(LightLayer.SKY, up));
-		CAP_ENDS.add(CAPS.size());
-		CAP_ENDS.add(light);
-		CAP_ENDS.add(pos.getX());
-		CAP_ENDS.add(pos.getY());
-		CAP_ENDS.add(pos.getZ());
+		return LightCoordsUtil.pack(level.getBrightness(LightLayer.BLOCK, up), level.getBrightness(LightLayer.SKY, up));
+	}
+
+	/** Light changes (a torch nearby) without rebuilding the geometry. */
+	private static void relight(ClientLevel level, Col c, BlockPos.MutableBlockPos p) {
+		int[] b = c.blocks;
+		for (int i = 0; i < b.length; i += 4) {
+			b[i + 3] = lightAbove(level, p.set(b[i], b[i + 1], b[i + 2]));
+		}
 	}
 
 	public static void render(LevelRenderContext ctx) {
-		if ((!live && overlap <= 0) || CAP_ENDS.isEmpty() || SnowSprites.snow == null) {
+		if ((!live && overlap <= 0) || COLS.isEmpty() || liveDrawn <= 0f || SnowSprites.snow == null) {
 			return;
 		}
 		Vec3 cam = ctx.levelState().cameraRenderState.pos;
@@ -248,26 +449,25 @@ public final class VirtualSnow {
 	}
 
 	private static void renderCaps(LevelRenderContext ctx, PoseStack ps) {
-		int[] ends = CAP_ENDS.toIntArray();
 		ctx.submitNodeCollector().submitCustomGeometry(ps, RenderTypes.cutoutMovingBlock(), (pose, buf) -> {
-			int[] idx = {0};
-			int[] block = {0};
-			CAPS.forEach(q -> {
-				while (block[0] * 5 < ends.length && idx[0] >= ends[block[0] * 5]) {
-					block[0]++;
+			for (Col c : COLS.values()) {
+				int[] q = c.quads, b = c.blocks;
+				if (q.length == 0 || Math.abs(c.x - liveX) > LIVE_RADIUS || Math.abs(c.z - liveZ) > LIVE_RADIUS) {
+					continue;
 				}
-				int b = Math.min(block[0], ends.length / 5 - 1) * 5;
-				idx[0]++;
-				int light = ends[b + 1];
-				float ox = ends[b + 2], oy = ends[b + 3], oz = ends[b + 4];
-				org.joml.Vector3fc n = q.faceNormal();
-				float shade = n.y() > 0.5f ? 1f : n.y() < -0.5f ? 0.5f : Math.abs(n.x()) > Math.abs(n.z()) ? 0.6f : 0.8f;
-				for (int i = 0; i < 4; i++) {
-					buf.addVertex(pose, ox + q.x(i), oy + q.y(i), oz + q.z(i))
-						.setColor(ARGB.scaleRGB(q.color(i), shade)).setUv(q.u(i), q.v(i))
-						.setLight(Math.max(light, q.lightmap(i))).setNormal(pose, n.x(), n.y(), n.z());
+				for (int o = 0; o < q.length; o += QUAD_INTS) {
+					int bi = q[o] * 4;
+					float ox = b[bi], oy = b[bi + 1], oz = b[bi + 2];
+					int light = b[bi + 3];
+					float nx = Float.intBitsToFloat(q[o + 1]), ny = Float.intBitsToFloat(q[o + 2]), nz = Float.intBitsToFloat(q[o + 3]);
+					for (int i = 0; i < 4; i++) {
+						int w = o + 4 + i * 6;
+						buf.addVertex(pose, ox + Float.intBitsToFloat(q[w]), oy + Float.intBitsToFloat(q[w + 1]), oz + Float.intBitsToFloat(q[w + 2]))
+							.setColor(q[w + 5]).setUv(Float.intBitsToFloat(q[w + 3]), Float.intBitsToFloat(q[w + 4]))
+							.setLight(light).setNormal(pose, nx, ny, nz);
+					}
 				}
-			});
+			}
 		});
 	}
 
@@ -332,8 +532,7 @@ public final class VirtualSnow {
 		baked = 0f;
 		liveDrawn = -1f;
 		live = false;
-		CAPS.clear();
-		CAP_ENDS.clear();
+		COLS.clear();
 	}
 
 	/** Test hook: set the exact level now; the change animates like real weather would. */

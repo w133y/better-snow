@@ -189,7 +189,8 @@ public final class Footprints {
 		if (!profile.fullTop || (SnowyModel.computeFlags(level, below, bs) & SnowyModel.CAP) == 0) {
 			return Float.NaN;
 		}
-		int px = (int) Math.floor((x - below.getX()) * 16), pz = (int) Math.floor((z - below.getZ()) * 16);
+		int n = TopProfile.N;
+		int px = (int) Math.floor((x - below.getX()) * n), pz = (int) Math.floor((z - below.getZ()) * n);
 		return SnowMesher.coveredAt(level, below, profile, px, pz) ? below.getY() + 1f : Float.NaN;
 	}
 

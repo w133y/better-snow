@@ -16,6 +16,9 @@ import java.util.function.ToIntFunction;
 public final class ConfigOptions {
 	public enum Group { SNOW, ANIMATIONS, FROST, TEMPERATURE, PERFORMANCE }
 
+	/** Rough load an option puts on the PC (shown under every description). */
+	public enum Impact { NONE, LOW, MEDIUM, HIGH, VARIES }
+
 	public sealed interface Opt permits Bool, Int, Choice {
 		String key();
 
@@ -28,8 +31,30 @@ public final class ConfigOptions {
 			return Component.translatable("bettersnow.option." + key());
 		}
 
-		default Component tooltip() {
+		/** The short description alone (Sodium shows the impact itself). */
+		default Component description() {
 			return Component.translatable("bettersnow.option." + key() + ".tooltip");
+		}
+
+		default Impact impact() {
+			return ConfigOptions.impact(key());
+		}
+
+		/** Description plus the rough PC load. */
+		default Component tooltip() {
+			Impact i = impact();
+			net.minecraft.ChatFormatting color = switch (i) {
+				case NONE, LOW -> net.minecraft.ChatFormatting.GREEN;
+				case MEDIUM, VARIES -> net.minecraft.ChatFormatting.YELLOW;
+				case HIGH -> net.minecraft.ChatFormatting.RED;
+			};
+			return Component.empty().append(description()).append("\n\n").append(Component.translatable("bettersnow.impact",
+				Component.translatable("bettersnow.impact." + i.name().toLowerCase()).withStyle(color)).withStyle(net.minecraft.ChatFormatting.GRAY));
+		}
+
+		/** Preview picture for this option, or null. */
+		default net.minecraft.resources.Identifier preview() {
+			return ConfigOptions.preview(key());
 		}
 	}
 
@@ -67,6 +92,7 @@ public final class ConfigOptions {
 		new Bool("phantom_snow", Group.SNOW, true, c -> c.phantomSnow, (c, v) -> c.phantomSnow = v),
 		new Choice<>("phantom_mode", Group.SNOW, true, BetterSnowConfig.PhantomMode.class, c -> c.phantomMode, (c, v) -> c.phantomMode = v),
 		new Bool("cap_gaps", Group.SNOW, true, c -> c.capGaps, (c, v) -> c.capGaps = v),
+		new Bool("snow_under_trees", Group.SNOW, true, c -> c.snowUnderTrees, (c, v) -> c.snowUnderTrees = v),
 		new Bool("footprints", Group.SNOW, false, c -> c.footprints, (c, v) -> c.footprints = v),
 		// Animations
 		new Bool("animations", Group.ANIMATIONS, false, c -> c.animations, (c, v) -> c.animations = v),
@@ -94,6 +120,35 @@ public final class ConfigOptions {
 		new Int("animation_distance", Group.PERFORMANCE, false, 8, 128, 8, c -> c.animationDistance, (c, v) -> c.animationDistance = v, blocks()),
 		new Int("max_animations", Group.PERFORMANCE, false, 16, 4096, 16, c -> c.maxAnimations, (c, v) -> c.maxAnimations = v, v -> Component.literal(Integer.toString(v)))
 	);
+
+	public static Impact impact(String key) {
+		return switch (key) {
+			case "virtual_snow" -> Impact.HIGH;
+			case "caps", "animations", "temperature_offset", "snow_everywhere", "animation_distance", "max_animations" -> Impact.MEDIUM;
+			case "preset" -> Impact.VARIES;
+			case "animation_speed", "grow_ticks", "melt_ticks", "wave_delay", "frost_strength", "icicle_chance", "persist_virtual_snow",
+				"phantom_mode" -> Impact.NONE;
+			default -> Impact.LOW;
+		};
+	}
+
+	public static net.minecraft.resources.Identifier preview(String key) {
+		String name = switch (key) {
+			case "caps", "cap_gaps" -> "caps";
+			case "fringe" -> "fringe";
+			case "phantom_snow", "phantom_mode" -> "phantom";
+			case "snow_under_trees" -> "trees";
+			case "footprints" -> "footprints";
+			case "animations", "animation_speed", "grow_ticks", "melt_ticks", "wave_delay", "animation_particles",
+				"animation_distance", "max_animations" -> "animations";
+			case "frost", "frost_strength" -> "frost";
+			case "icicles", "icicle_chance", "icicle_drips" -> "icicles";
+			case "white_leaves" -> "leaves";
+			case "temperature_offset", "snow_everywhere", "virtual_snow", "persist_virtual_snow" -> "virtual";
+			default -> null;
+		};
+		return name == null ? null : io.github.w133y.bettersnow.BetterSnow.id("textures/gui/preview/" + name + ".png");
+	}
 
 	public static Component groupName(Group g) {
 		return Component.translatable("bettersnow.group." + g.name().toLowerCase());

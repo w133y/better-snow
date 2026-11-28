@@ -32,6 +32,8 @@ public final class BetterSnowConfig {
 	/** Allow small breaks in caps on thin parts (rails, wall tops). */
 	public boolean capGaps = true;
 	public boolean whiteLeaves = true;
+	/** Snow reaches the ground under trees (as if falling through the leaves). */
+	public boolean snowUnderTrees = true;
 	public boolean footprints = true;
 
 	// Animations
@@ -54,11 +56,16 @@ public final class BetterSnowConfig {
 	/** Added to biome temperature; negative values make the world colder. */
 	public float temperatureOffset = 0.0f;
 	public boolean snowEverywhere = false;
-	public boolean virtualSnow = true;
+	/** Off by default: snow where the world has none is an opt-in look. */
+	public boolean virtualSnow = false;
 	public boolean persistVirtualSnow = false;
 
 	// Performance
 	public Preset preset = Preset.HIGH;
+
+	/** Config file layout version (migrations below). */
+	public int configVersion = CURRENT_VERSION;
+	private static final int CURRENT_VERSION = 2;
 	public int animationDistance = 48;
 	public int maxAnimations = 512;
 
@@ -106,6 +113,11 @@ public final class BetterSnowConfig {
 	}
 
 	private BetterSnowConfig sanitized() {
+		if (configVersion < 2) {
+			// Version 2 turned virtual snow off by default.
+			virtualSnow = false;
+		}
+		configVersion = CURRENT_VERSION;
 		if (phantomMode == null) phantomMode = PhantomMode.PREFER_SNOW;
 		if (preset == null) preset = Preset.CUSTOM;
 		animationSpeed = clamp(animationSpeed, 0.25f, 4f);

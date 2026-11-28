@@ -47,9 +47,14 @@ public final class SodiumIntegration implements ConfigEntryPoint {
 				.setBinding(v -> o.set().accept(cfg(), v), () -> o.get().applyAsInt(cfg()));
 			case ConfigOptions.Choice o -> choice(builder, o);
 		};
-		b.setName(opt.name()).setTooltip(opt.tooltip())
-			.setImpact(opt.group() == ConfigOptions.Group.PERFORMANCE || opt.key().equals("caps") ? OptionImpact.MEDIUM : OptionImpact.LOW)
-			.setStorageHandler(BetterSnowConfig::save);
+		b.setName(opt.name()).setTooltip(opt.description()).setStorageHandler(BetterSnowConfig::save);
+		switch (opt.impact()) {
+			case LOW -> b.setImpact(OptionImpact.LOW);
+			case MEDIUM -> b.setImpact(OptionImpact.MEDIUM);
+			case HIGH -> b.setImpact(OptionImpact.HIGH);
+			case VARIES -> b.setImpact(OptionImpact.VARIES);
+			case NONE -> { }
+		}
 		if (opt.remesh()) {
 			b.setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD);
 		}

@@ -13,6 +13,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.EmptyBlockGetter;
 
 import java.util.concurrent.ConcurrentHashMap;
@@ -62,11 +63,74 @@ public final class SnowRules {
 	 * which lags behind and would make snow pop in a moment after a block above is removed.
 	 */
 	public static boolean skyExposed(BlockAndTintGetter level, BlockPos pos) {
+		return skyExposed(level, pos, false);
+	}
+
+	/**
+	 * Sky exposure, optionally looking through leaves (snow under trees, see the config): snow
+	 * then reaches the ground below a canopy as if the leaves were not there.
+	 */
+	public static boolean skyExposed(BlockAndTintGetter level, BlockPos pos, boolean throughLeaves) {
+		Heightmap.Types type = throughLeaves ? Heightmap.Types.MOTION_BLOCKING_NO_LEAVES : Heightmap.Types.MOTION_BLOCKING;
+		if (level instanceof SkyView v) {
+			return v.skyExposed(pos, type);
+		}
 		net.minecraft.client.multiplayer.ClientLevel cl = Minecraft.getInstance().level;
 		if (cl == null) {
 			return level.getBrightness(LightLayer.SKY, pos) >= 15;
 		}
-		return pos.getY() >= cl.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, pos.getX(), pos.getZ());
+		return pos.getY() >= cl.getHeight(type, pos.getX(), pos.getZ());
+	}
+
+	/** Lowest overhang (blocks of clear space below it) that snow drifts under, and twice that for two blocks in. */
+	private static final int DRIFT_CLEARANCE = 3;
+
+	/**
+	 * How much snow reaches the space {@code cell} (just above a surface): 1 under open sky; under
+	 * a high overhang (a roof, a balcony) snow drifts in from open sky next to it, less the
+	 * further in it is; 0 where it is sheltered. Drifting only goes through open space, never
+	 * through a wall.
+	 *
+	 * @param host the cell holds a plant or fence: its own column does not count as cover
+	 */
+	public static float snowReach(BlockAndTintGetter level, BlockPos cell, boolean host, boolean throughLeaves) {
+		BlockPos sky = host ? cell.above() : cell;
+		if (skyExposed(level, sky, throughLeaves)) {
+			return 1f;
+		}
+		net.minecraft.client.multiplayer.ClientLevel cl = Minecraft.getInstance().level;
+		if (cl == null) {
+			return 0f;
+		}
+		Heightmap.Types type = throughLeaves ? Heightmap.Types.MOTION_BLOCKING_NO_LEAVES : Heightmap.Types.MOTION_BLOCKING;
+		int clearance = cl.getHeight(type, cell.getX(), cell.getZ()) - 1 - cell.getY();
+		int reach = clearance >= 2 * DRIFT_CLEARANCE ? 2 : clearance >= DRIFT_CLEARANCE ? 1 : 0;
+		float best = 0f;
+		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+		for (Direction d : Direction.Plane.HORIZONTAL) {
+			for (int step = 1; step <= reach; step++) {
+				m.setWithOffset(cell, d.getStepX() * step, 0, d.getStepZ() * step);
+				BlockState through = level.getBlockState(m);
+				if (Heightmap.Types.MOTION_BLOCKING.isOpaque().test(through) && !isPhantomHost(through)) {
+					break; // a wall: snow cannot get in this way
+				}
+				if (skyExposed(level, isPhantomHost(through) ? m.above() : m, throughLeaves)) {
+					best = Math.max(best, step == 1 ? 0.75f : 0.45f);
+					break;
+				}
+			}
+		}
+		return best;
+	}
+
+	/** Snow on this block may fall through leaves above it (never onto leaves inside a canopy). */
+	private static boolean throughLeaves(BlockState state) {
+		return BetterSnowConfig.get().snowUnderTrees && !state.is(BlockTags.LEAVES);
+	}
+
+	/** A world view that answers sky exposure itself (e.g. the world as it was before a block change). */
+	public interface SkyView {
+		boolean skyExposed(BlockPos pos, Heightmap.Types type);
 	}
 
 	/** Blocks that let a phantom snow layer show at their base: plants, fences, lanterns... */
@@ -115,7 +179,7 @@ public final class SnowRules {
 			return false;
 		}
 		// Under open sky in a snowy climate the ground is snowy anyway: hosts stand in snow.
-		if (skyExposed(level, pos.above()) && Climate.naturallySnowy(level, pos)) {
+		if (snowReach(level, pos, true, BetterSnowConfig.get().snowUnderTrees) > 0f && Climate.naturallySnowy(level, pos)) {
 			return supportsSnow(level, pos.below());
 		}
 		int snow = 0;
@@ -202,12 +266,18 @@ public final class SnowRules {
 			if (!isPhantomHost(above)) {
 				return false;
 			}
-			boolean virtual = !Climate.naturallySnowy(level, pos) && skyExposed(level, up.above());
+			boolean virtual = !Climate.naturallySnowy(level, pos) && snowReach(level, up, true, throughLeaves(state)) > 0f;
 			if (!virtual && !groundUnderPhantom(level, pos)) {
 				return false;
 			}
 			return profileOf(state).any;
 		}
-		return skyExposed(level, up) && profileOf(state).any;
+		return snowReach(level, up, false, throughLeaves(state)) > 0f && profileOf(state).any;
+	}
+
+	/** How much of this block's top the snow reaches (see {@link #snowReach}): below 1 under an overhang. */
+	public static float topReach(BlockAndTintGetter level, BlockPos pos, BlockState state) {
+		BlockPos up = pos.above();
+		return snowReach(level, up, isPhantomHost(level.getBlockState(up)), throughLeaves(state));
 	}
 }

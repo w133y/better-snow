@@ -15,5 +15,6 @@ abstract class ClientLevelMixin {
 	@Inject(method = "sendBlockUpdated", at = @At("HEAD"))
 	private void bettersnow$onBlockUpdated(BlockPos pos, BlockState old, BlockState current, int flags, CallbackInfo ci) {
 		SnowAnimations.onBlockChanged((ClientLevel) (Object) this, pos, old, current);
+		io.github.w133y.bettersnow.virtual.VirtualSnow.onBlockChanged(pos);
 	}
 }

@@ -43,3 +43,5 @@ replay_*.log
 tools/ref/
 tools/vanilla/
 tools/shaderpacks/
+tools/compat/
+tools/testpacks/

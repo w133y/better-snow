@@ -49,6 +49,44 @@ public final class SnowFieldTest {
 		if (last < 0.95f) {
 			throw new AssertionError("full accumulation leaves too much bare ground: " + last);
 		}
+		// 4. the block grid is exactly the per-pixel onset (meshing and the live layer rely on it).
+		float[] grid = new float[SnowField.GRID * SnowField.GRID];
+		for (int bx = -300; bx < 300; bx += 37) {
+			for (int bz = -300; bz < 300; bz += 41) {
+				SnowField.onsetGrid(bx, bz, grid);
+				float[] range = new float[2];
+				SnowField.onsetRange(bx, bz, range);
+				for (float v : grid) {
+					if (v < range[0] || v > range[1]) {
+						throw new AssertionError("onset " + v + " outside its range " + range[0] + ".." + range[1] + " at " + bx + "," + bz);
+					}
+				}
+				for (int gz = 0; gz < SnowField.GRID; gz++) {
+					for (int gx = 0; gx < SnowField.GRID; gx++) {
+						float want = SnowField.onset(bx * 16f + gx, bz * 16f + gz);
+						if (grid[gx + gz * SnowField.GRID] != want) {
+							throw new AssertionError("onset grid differs at " + bx + "," + bz + " " + gx + "," + gz);
+						}
+					}
+				}
+			}
+		}
+		// 5. the shortcut in columnCovered gives the same answer as the 16 samples.
+		for (int x = -400; x < 400; x += 3) {
+			for (int z = -400; z < 400; z += 5) {
+				for (float l = 0.02f; l <= 1.0001f; l += 0.07f) {
+					boolean want = false;
+					for (int i = 0; i < 4 && !want; i++) {
+						for (int j = 0; j < 4 && !want; j++) {
+							want = SnowField.covered(x * 16f + 2f + i * 4f, z * 16f + 2f + j * 4f, l);
+						}
+					}
+					if (SnowField.columnCovered(x, z, l) != want) {
+						throw new AssertionError("columnCovered differs at " + x + "," + z + " level " + l);
+					}
+				}
+			}
+		}
 		System.out.println("ok: " + n + " spots monotonic, max neighbour step " + maxStep + ", coverage by level: " + curve);
 	}
 }

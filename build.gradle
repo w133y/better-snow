@@ -30,13 +30,23 @@ dependencies {
 
 	// Optional mods in the dev/test runtime (-PwithSodium=false to test vanilla rendering).
 	if (project.findProperty('withSodium') != 'false') {
-		// Iris pins its Sodium version, so shader runs use the one it requires.
-		runtimeOnly "maven.modrinth:sodium:${project.findProperty('withIris') ? project.sodium_for_iris : project.sodium_version}"
+		// Iris pins its Sodium version, so shader runs use the one it requires (as do ImmersiveVFX and Voxy:
+		// Voxy 0.2.20 claims 0.9.3 too, but its chunk renderer mixin only applies to 0.9.2).
+		def oldSodium = project.findProperty('withIris') || project.findProperty('withIvfx') || project.findProperty('withJars')?.contains('voxy')
+		runtimeOnly "maven.modrinth:sodium:${oldSodium ? project.sodium_for_iris : project.sodium_version}"
 	}
 	runtimeOnly "maven.modrinth:modmenu:${project.modmenu_version}"
 	// -PwithIris=<shader pack zip in tools/shaderpacks> runs the game tests with Iris and that pack.
 	if (project.findProperty('withIris')) {
 		runtimeOnly "maven.modrinth:iris:${project.iris_version}"
+	}
+	// -PwithIvfx=<ImmersiveVFX jar in tools/compat> runs with ImmersiveVFX (it wants Sodium 0.9.2 on Fabric).
+	if (project.findProperty('withIvfx')) {
+		runtimeOnly files("tools/compat/${project.findProperty('withIvfx')}")
+	}
+	// -PwithJars=a.jar,b.jar runs with other mods from tools/compat (Voxy, Distant Horizons...).
+	if (project.findProperty('withJars')) {
+		project.findProperty('withJars').split(',').each { runtimeOnly files("tools/compat/${it.trim()}") }
 	}
 }
 
@@ -66,6 +76,20 @@ tasks.named('test') { failOnNoDiscoveredTests = false }
 tasks.named('runClientGameTest') {
 	def pack = project.findProperty('withIris')
 	def runDir = file('build/run/clientGameTest')
+	// -Pdemo plays a slow guided tour instead of taking screenshots.
+	if (project.findProperty('demo')) jvmArgs '-Dbettersnow.demo=true'
+	if (project.findProperty('terrain')) jvmArgs '-Dbettersnow.terrain=true'
+	if (project.findProperty('profile')) {
+		jvmArgs '-Dbettersnow.profile=true'
+		// A JFR recording for `jfr print --events jdk.ExecutionSample build/profile.jfr`.
+		jvmArgs "-XX:StartFlightRecording=filename=${file('build/profile.jfr')},settings=profile"
+	}
+	// -Pmap=<world folder> shoots snow on a real build from that save (see SnowSceneTest#mapRun).
+	if (project.hasProperty('map')) jvmArgs '-Dbettersnow.map=' + project.property('map')
+	// -Pschematic=<file.litematic> pastes a Litematica schematic into a flat test world and shoots it the same way.
+	// -Ppack=<resource pack folder> runs the terrain test under that pack (e.g. tools/testpacks/snow32).
+	if (project.hasProperty('pack')) jvmArgs '-Dbettersnow.pack=' + project.property('pack')
+	if (project.hasProperty('schematic')) jvmArgs '-Dbettersnow.build=' + project.property('schematic')
 	def packs = file('tools/shaderpacks')
 	doFirst {
 		file("${runDir}/config").mkdirs()

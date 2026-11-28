@@ -16,6 +16,9 @@ import java.util.List;
 public final class BetterSnowScreen extends OptionsSubScreen {
 	private final BetterSnowConfig working;
 	private final BetterSnowConfig original;
+	/** Which option each row widget stands for (for the preview). */
+	private final java.util.Map<OptionInstance<?>, ConfigOptions.Opt> shown = new java.util.LinkedHashMap<>();
+	/** Preview picture size (16:9). */
 
 	public BetterSnowScreen(Screen parent) {
 		super(parent, net.minecraft.client.Minecraft.getInstance().options, Component.translatable("bettersnow.title"));
@@ -25,12 +28,15 @@ public final class BetterSnowScreen extends OptionsSubScreen {
 
 	@Override
 	protected void addOptions() {
+		shown.clear();
 		for (ConfigOptions.Group g : ConfigOptions.Group.values()) {
 			this.list.addHeader(ConfigOptions.groupName(g));
 			List<OptionInstance<?>> row = new ArrayList<>();
 			for (ConfigOptions.Opt o : ConfigOptions.ALL) {
 				if (o.group() == g) {
-					row.add(toInstance(o));
+					OptionInstance<?> inst = toInstance(o);
+					shown.put(inst, o);
+					row.add(inst);
 				}
 			}
 			this.list.addSmall(row.toArray(OptionInstance[]::new));
@@ -76,6 +82,32 @@ public final class BetterSnowScreen extends OptionsSubScreen {
 					this.minecraft.execute(this::rebuildWidgets);
 				}
 			});
+	}
+
+	/**
+	 * The hovered option's tooltip with a picture of what it does: name, picture, description and
+	 * PC load. Minecraft places it so it fits on screen at any GUI scale.
+	 */
+	@Override
+	public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
+		super.extractRenderState(g, mouseX, mouseY, partial);
+		ConfigOptions.Opt hovered = null;
+		for (var e : shown.entrySet()) {
+			net.minecraft.client.gui.components.AbstractWidget w = this.list.findOption(e.getKey());
+			if (w != null && w.isHovered()) {
+				hovered = e.getValue();
+				break;
+			}
+		}
+		net.minecraft.resources.Identifier pic = hovered == null ? null : hovered.preview();
+		if (pic == null || this.minecraft.getResourceManager().getResource(pic).isEmpty()) {
+			return; // the option's own text tooltip
+		}
+		List<net.minecraft.util.FormattedCharSequence> lines = new ArrayList<>();
+		lines.add(hovered.name().copy().withStyle(net.minecraft.ChatFormatting.WHITE).getVisualOrderText());
+		lines.addAll(this.font.split(hovered.tooltip(), PreviewTooltip.W));
+		g.setTooltipForNextFrame(this.font, lines, java.util.Optional.of(new PreviewTooltip.Data(pic)),
+			net.minecraft.client.gui.screens.inventory.tooltip.DefaultTooltipPositioner.INSTANCE, mouseX, mouseY, true, null);
 	}
 
 	@Override

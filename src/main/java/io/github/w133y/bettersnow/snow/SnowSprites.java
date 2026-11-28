@@ -22,6 +22,13 @@ public final class SnowSprites {
 
 	public static void bake(ModelBaker baker) {
 		snow = get(baker, Identifier.withDefaultNamespace("block/snow"));
+		// The snow grid follows the snow texture's resolution (a 32 px pack gives 1/32 snow pixels).
+		int grid = SnowTextures.gridFor(snow.sprite().contents().width());
+		if (grid != TopProfile.N) {
+			TopProfile.N = grid;
+			TopProfile.clearCache();
+		}
+		SnowMesher.grid(grid);
 		Material.Baked[] f = new Material.Baked[FRINGE_VARIANTS];
 		for (int i = 0; i < FRINGE_VARIANTS; i++) {
 			f[i] = get(baker, BetterSnow.id("block/snow_fringe_" + i));
