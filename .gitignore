@@ -1,4 +1,4 @@
-# Only the mod's source (with its icon and build setup), the mod page text and its GIFs go to
+# Only the mod's source (with its icon and build setup), the mod page text and its pictures go to
 # git: everything at the top level is ignored except what is listed here.
 /*
 !/.gitignore

@@ -2,7 +2,7 @@
 
 Snow that sits on every block, not just on full ones.
 
-![Snow settling on freshly placed blocks](https://raw.githubusercontent.com/w133y/winter-coat/main/docs/settle.gif)
+![Snow on a fence, a lantern, stairs and a barrel](https://raw.githubusercontent.com/w133y/winter-coat/main/docs/settle.png)
 
 ## What it adds
 
@@ -15,13 +15,13 @@ Snow that sits on every block, not just on full ones.
 - Footprints in the snow
 - A faint frost on grass on cold nights
 
-![A snowy village](https://raw.githubusercontent.com/w133y/winter-coat/main/docs/winter.gif)
+![A snowy village](https://raw.githubusercontent.com/w133y/winter-coat/main/docs/winter.png)
 
 ## Snow in any biome (optional)
 
 Turn on *Virtual Snow* and rain turns into snow anywhere. First a dusting of flakes, then patches that grow and join; it melts in the sun. Only you can see it. It's off by default.
 
-![Snow falling over a plains village](https://raw.githubusercontent.com/w133y/winter-coat/main/docs/snowfall.gif)
+![Snow falling over a plains village](https://raw.githubusercontent.com/w133y/winter-coat/main/docs/snowfall.png)
 
 ## Good to know
 
@@ -37,4 +37,4 @@ Minecraft 26.1–26.1.2, 26.2 or 26.3 (a separate file for each), Fabric Loader 
 
 ---
 
-Made by w1z4r_d. Shaders in the GIFs: Complementary Reimagined.
+Made by w1z4r_d. Shaders in the pictures: Complementary Reimagined.
