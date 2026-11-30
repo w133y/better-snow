@@ -1,47 +1,26 @@
-# gradle
+# Only the mod's source (with its icon and build setup), the mod page text and its GIFs go to
+# git: everything at the top level is ignored except what is listed here.
+/*
+!/.gitignore
+!/LICENSE
+!/src/
+!/versions/
+!/gradle/
+!/gradlew
+!/gradlew.bat
+!/build.gradle
+!/settings.gradle
+!/gradle.properties
+!/docs/
 
+# Build output and tool caches inside the kept folders.
 .gradle/
 build/
 out/
-classes/
-
-# eclipse
-
-*.launch
-
-# idea
-
-.idea/
-*.iml
-*.ipr
-*.iws
-
-# vscode
-
-.settings/
-.vscode/
 bin/
-.classpath
-.project
-
-# macos
-
-*.DS_Store
-
-# fabric
-
-run/
-
-# java
-
+*.class
+*.jfr
+*.hprof
 hs_err_*.log
 replay_*.log
-*.hprof
-*.jfr
-
-# local references and test shader packs (not ours to redistribute)
-tools/ref/
-tools/vanilla/
-tools/shaderpacks/
-tools/compat/
-tools/testpacks/
+*.DS_Store
