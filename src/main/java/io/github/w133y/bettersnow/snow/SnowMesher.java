@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadView;
 import net.fabricmc.fabric.api.util.TriState;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.resources.model.sprite.Material;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -42,6 +43,8 @@ public final class SnowMesher {
 	private static final float LIFT = 1f / 256f;
 	/** The fringe sits this far out from the side face it covers. */
 	private static final float DRAPE_OFFSET = 0.002f;
+	/** The fringe's top edge reaches this far above the snow on top (see fringeRun). */
+	private static final float DRAPE_LIP = 1f / 128f;
 	private static final Direction[] DIRECTIONS = Direction.values();
 
 	private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
@@ -58,6 +61,16 @@ public final class SnowMesher {
 		final int[] corner = new int[4];
 		/** Snowy cells of each row of the quad being cut, a bit per cell. */
 		final long[] rows = new long[TopProfile.MAX_N];
+		/** Dust stage of each row's bare cells: three bits, a bit per cell each. */
+		final long[] dust0 = new long[TopProfile.MAX_N], dust1 = new long[TopProfile.MAX_N], dust2 = new long[TopProfile.MAX_N];
+		/** Dust stage per cell (0 = none), for bare cells; see SnowField#dustStage. */
+		final byte[] dust = new byte[TopProfile.MAX_N * TopProfile.MAX_N];
+		/** The block has dust on some cell. */
+		boolean dusty;
+		/** Smooth-onset thresholds of the dust stages (SnowField#dustThresholds). */
+		final float[] dustAt = new float[SnowField.DUST_STAGES];
+		/** Work out dust at all (the live layer leaves dust to the chunk mesh, see emitLiveDust). */
+		boolean wantDust = true;
 		final float[] cu = new float[4], cv = new float[4];
 		final MutableMesh tops = Renderer.get().mutableMesh();
 		final Quad q = new Quad();
@@ -146,6 +159,11 @@ public final class SnowMesher {
 	private static void mask(BlockAndTintGetter level, BlockPos pos, TopProfile p, float reveal, float fieldLevel, TopProfile keep,
 			boolean field, Scratch s) {
 		float[] h = s.h;
+		// The dust of the block before goes first, whatever happens below.
+		if (s.dusty) {
+			Arrays.fill(s.dust, 0, s.dust.length, (byte) 0);
+			s.dusty = false;
+		}
 		if (p.n != N) {
 			Arrays.fill(h, 0, N * N, Float.NaN); // a profile from before the grid changed: rebuilt shortly
 			s.revealing = false;
@@ -163,7 +181,8 @@ public final class SnowMesher {
 		// Under a high overhang only part of the snow drifts in, in patches from the same field.
 		float reach = field ? SnowRules.topReach(level, pos, level.getBlockState(pos)) : 1f;
 		if (s.virtual || reach < 1f) {
-			carveByField(pos, h, s, (s.virtual ? (fieldLevel >= 0f ? fieldLevel : VirtualSnow.amount()) : 1f) * reach);
+			carveByField(pos, h, s, (s.virtual ? (fieldLevel >= 0f ? fieldLevel : VirtualSnow.amount()) : 1f) * reach,
+				s.virtual ? SnowRules.leeBias(level, pos) : 0f);
 		}
 		if (reveal < 1f) {
 			Arrays.fill(s.cov, 0, N * N, 1f);
@@ -202,16 +221,22 @@ public final class SnowMesher {
 		}
 	}
 
-	/** Virtual snow: sample the depth field at every grid corner and drop bare cells. */
-	private static void carveByField(BlockPos pos, float[] h, Scratch s, float level) {
-		float[] on = s.onset, depth = s.depth;
-		// First the cheap bounds: most blocks are surely bare or surely covered.
+	/**
+	 * Virtual snow: drop the cells whose onset the level has not reached. Each cell's onset is the
+	 * smooth field at it mixed with the cell's own random value (see SnowField#SPECKLE), at the
+	 * pack's resolution, so snow lands as flakes and patch edges are powdery.
+	 */
+	private static void carveByField(BlockPos pos, float[] h, Scratch s, float level, float bias) {
+		float[] on = s.onset;
+		// First the cheap bounds: most blocks are surely bare (not even dusted) or surely covered.
 		SnowField.onsetRange(pos.getX(), pos.getZ(), s.range);
-		if (level <= SnowField.firstLevel(s.range[0])) {
+		float r0 = s.range[0] + bias, r1 = s.range[1] + bias;
+		boolean dust = s.wantDust;
+		if (!SnowField.coveredAt(SnowField.pixelLow(r0), level) && (!dust || level <= SnowField.dustLevel(r0))) {
 			Arrays.fill(h, 0, N * N, Float.NaN);
 			return;
 		}
-		if (level > SnowField.coveredLevel(s.range[1]) + 1e-4f) {
+		if (SnowField.coveredAt(SnowField.pixelHigh(r1), level)) {
 			return;
 		}
 		SnowField.onsetGrid(pos.getX(), pos.getZ(), on);
@@ -220,46 +245,55 @@ public final class SnowMesher {
 			lo = Math.min(lo, v);
 			hi = Math.max(hi, v);
 		}
-		if (level <= SnowField.firstLevel(lo)) {
-			Arrays.fill(h, 0, N * N, Float.NaN); // no snow anywhere on this block yet
+		lo += bias;
+		hi += bias;
+		if (!SnowField.coveredAt(SnowField.pixelLow(lo), level) && (!dust || level <= SnowField.dustLevel(lo))) {
+			Arrays.fill(h, 0, N * N, Float.NaN); // no snow and no dust anywhere on this block yet
 			return;
 		}
-		if (level > SnowField.coveredLevel(hi) + 1e-4f) {
-			return; // every corner is deep enough: the whole top is covered
+		if (SnowField.coveredAt(SnowField.pixelHigh(hi), level)) {
+			return; // even the latest pixel is reached: the whole top is covered
 		}
-		if (N + 1 == SnowField.GRID) {
-			// Grid corners are the pixel corners: same layout, no interpolation.
-			for (int i = 0; i < SnowField.GRID * SnowField.GRID; i++) {
-				depth[i] = SnowField.depthAt(on[i], level);
-			}
-		} else {
-			for (int gz = 0; gz <= N; gz++) {
-				for (int gx = 0; gx <= N; gx++) {
-					depth[gx + gz * (N + 1)] = SnowField.depthAt(onsetAt(on, gx * cell, gz * cell), level);
+		float[] dt = s.dustAt;
+		SnowField.dustThresholds(level, dt);
+		if (!SnowField.coveredAt(SnowField.pixelLow(lo), level)) {
+			// No pixel is covered yet, only dusted: when one dust stage spans the whole block
+			// (no stage border crosses it), there is nothing to work out per pixel.
+			int stage = dustStage(lo, dt);
+			if (stage == dustStage(hi, dt)) {
+				for (int i = 0; i < N * N; i++) {
+					if (!Float.isNaN(h[i])) {
+						h[i] = Float.NaN;
+						s.dust[i] = (byte) stage;
+					}
 				}
+				s.dusty = stage > 0;
+				return;
 			}
 		}
+		int x0 = pos.getX() * N, z0 = pos.getZ() * N;
+		// Per pixel: covered when its onset ((1 - SPECKLE) * smooth + SPECKLE * its random value) is
+		// below the cover threshold. The random value only decides in a narrow band, so it is
+		// hashed only there; dust stages are thresholds on the smooth onset.
+		float t = SnowField.coverThreshold(level), w = 1f - SnowField.SPECKLE, sp = SnowField.SPECKLE;
 		for (int z = 0; z < N; z++) {
 			for (int x = 0; x < N; x++) {
-				float d = (depth[x + z * (N + 1)] + depth[x + 1 + z * (N + 1)]
-					+ depth[x + (z + 1) * (N + 1)] + depth[x + 1 + (z + 1) * (N + 1)]) * 0.25f;
-				if (d <= SnowField.MIN_DEPTH) {
-					h[x + z * N] = Float.NaN;
+				int i = x + z * N;
+				if (Float.isNaN(h[i])) {
+					continue;
+				}
+				float smooth = SnowField.smoothAtPixel(on, x, z, N) + bias;
+				float base = w * smooth;
+				boolean covered = base + sp < t || base < t && base + sp * Noise.hash01(x0 + x, N, z0 + z, 509) < t;
+				if (!covered) {
+					h[i] = Float.NaN;
+					if (dust && smooth <= dt[0]) {
+						s.dust[i] = (byte) dustStage(smooth, dt);
+						s.dusty = true;
+					}
 				}
 			}
 		}
-	}
-
-	/** Onset at block pixel point (px, pz) from the pixel-corner grid (bilinear between pixels on finer grids). */
-	private static float onsetAt(float[] on, float px, float pz) {
-		int g = SnowField.GRID;
-		int ix = Math.min((int) px, g - 2), iz = Math.min((int) pz, g - 2);
-		float fx = px - ix, fz = pz - iz;
-		if (fx == 0f && fz == 0f) {
-			return on[ix + iz * g];
-		}
-		float a = on[ix + iz * g], b = on[ix + 1 + iz * g], c = on[ix + (iz + 1) * g], d = on[ix + 1 + (iz + 1) * g];
-		return lerp(lerp(a, b, fx), lerp(c, d, fx), fz);
 	}
 
 	/** Whether the snow at a point of a block top (pixel coords 0..15) is drawn right now. */
@@ -351,30 +385,44 @@ public final class SnowMesher {
 				e.emit();
 				return;
 			}
-			// Rows of cells (a bit per snowy cell): merge runs of the same kind, then identical rows.
+			// Rows of cells (a bit per snowy cell, two per dust stage): merge runs of the same
+			// kind, then identical rows.
+			long[] d0 = s.dust0, d1 = s.dust1, d2 = s.dust2;
+			byte[] dust = s.dust;
 			for (int z = cz0; z < cz1; z++) {
-				long bits = 0;
+				long bits = 0, b0 = 0, b1 = 0, b2 = 0;
 				for (int x = cx0; x < cx1; x++) {
 					if (snowy(h, x, z, hy)) {
 						bits |= 1L << x;
+					} else if (s.dusty) {
+						int d = dust[x + z * N];
+						b0 |= (long) (d & 1) << x;
+						b1 |= (long) (d >> 1 & 1) << x;
+						b2 |= (long) (d >> 2 & 1) << x;
 					}
 				}
 				rows[z] = bits;
+				d0[z] = b0;
+				d1[z] = b1;
+				d2[z] = b2;
 			}
 			for (int z = cz0; z < cz1; ) {
 				int zEnd = z + 1;
-				while (zEnd < cz1 && rows[zEnd] == rows[z]) {
+				while (zEnd < cz1 && rows[zEnd] == rows[z] && d0[zEnd] == d0[z] && d1[zEnd] == d1[z] && d2[zEnd] == d2[z]) {
 					zEnd++;
 				}
-				long row = rows[z];
+				long row = rows[z], r0 = d0[z], r1 = d1[z], r2 = d2[z];
 				for (int x = cx0; x < cx1; ) {
-					boolean snow = (row >>> x & 1L) != 0;
+					int kind = kind(row, r0, r1, r2, x);
 					int xEnd = x + 1;
-					while (xEnd < cx1 && ((row >>> xEnd & 1L) != 0) == snow) {
+					while (xEnd < cx1 && kind(row, r0, r1, r2, xEnd) == kind) {
 						xEnd++;
 					}
 					float ax = x / (float) N, bx = xEnd / (float) N, az = z / (float) N, bz = zEnd / (float) N;
-					piece(e, t, s, x0, x1, z0, z1, ax, bx, az, bz, snow ? mat : null, o);
+					piece(e, t, s, x0, x1, z0, z1, ax, bx, az, bz, kind == SNOW_KIND ? mat : null, o, 0f);
+					if (kind > 0 && kind != SNOW_KIND) {
+						piece(e, t, s, x0, x1, z0, z1, ax, bx, az, bz, dustMaterial(pos, kind), o, DUST_LIFT);
+					}
 					x = xEnd;
 				}
 				z = zEnd;
@@ -389,6 +437,33 @@ public final class SnowMesher {
 		}
 	}
 
+	/** Dust stage of a smooth onset for the thresholds of SnowField#dustThresholds. */
+	private static int dustStage(float smooth, float[] dt) {
+		int k = 0;
+		while (k < dt.length && smooth <= dt[k]) {
+			k++;
+		}
+		return k;
+	}
+
+	/** Cell kind in a row: 0 bare, 1..{@link SnowField#DUST_STAGES} dusted, {@link #SNOW_KIND} snow. */
+	private static int kind(long row, long d0, long d1, long d2, int x) {
+		if ((row >>> x & 1L) != 0) {
+			return SNOW_KIND;
+		}
+		return (int) (d0 >>> x & 1L) | (int) (d1 >>> x & 1L) << 1 | (int) (d2 >>> x & 1L) << 2;
+	}
+
+	private static final int SNOW_KIND = 7;
+	/** Dust lies this far above the face it is drawn on. */
+	private static final float DUST_LIFT = 1f / 512f;
+
+	/** The dust texture of a stage (1..3) for a block (one of two variants). */
+	private static Material.Baked dustMaterial(BlockPos pos, int stage) {
+		Material.Baked[][] d = SnowSprites.dust;
+		return d[stage - 1][(int) (Noise.hash(pos.getX(), pos.getY(), pos.getZ(), 72) & 1)];
+	}
+
 	private static boolean snowy(float[] h, int x, int z, float hy) {
 		float v = h[x + z * N];
 		return !Float.isNaN(v) && Math.abs(v - hy) < EPS;
@@ -400,14 +475,14 @@ public final class SnowMesher {
 	 * interpolated, or re-textured with snow (it keeps the face's lighting setup either way).
 	 */
 	private static void piece(QuadEmitter e, QuadView t, Scratch s, float x0, float x1, float z0, float z1,
-			float ax, float bx, float az, float bz, Material.Baked snow, int o) {
+			float ax, float bx, float az, float bz, Material.Baked snow, int o, float lift) {
 		int[] corner = s.corner;
 		float[] cu = s.cu, cv = s.cv;
 		for (int i = 0; i < 4; i++) {
 			cu[corner[i]] = t.u(i);
 			cv[corner[i]] = t.v(i);
 		}
-		float y = t.y(0);
+		float y = t.y(0) + lift;
 		e.copyFrom(t);
 		for (int i = 0; i < 4; i++) {
 			float px = (corner[i] & 1) != 0 ? bx : ax, pz = (corner[i] & 2) != 0 ? bz : az;
@@ -423,6 +498,10 @@ public final class SnowMesher {
 		if (snow != null) {
 			e.tintIndex(-1);
 			e.materialBake(snow, MutableQuadView.BAKE_NORMALIZED);
+			if (lift > 0f) {
+				// Dust is see-through (soft, half-transparent grains): the translucent layer.
+				e.chunkLayer(ChunkSectionLayer.TRANSLUCENT);
+			}
 		}
 		e.emit();
 	}
@@ -517,11 +596,14 @@ public final class SnowMesher {
 		int segStart = seg * segLen - shift - base;
 		boolean alongZ = d.getAxis() == Direction.Axis.X;
 		float v0 = vShift + Math.max(0f, top - y1), v1 = vShift + (top - y0);
+		// Pushed out from the face, a top edge exactly at the snow's height would leave a hairline
+		// gap under the snow seen from above: reach a hair over it.
+		float yTop = y1 >= top - 1e-4f ? y1 + DRAPE_LIP : y1;
 		for (int i = 0; i < 4; i++) {
 			float a = i < 2 ? a0 : a1;
 			boolean low = i == 1 || i == 2;
 			float u = (uStart + a * N - segStart) / N;
-			q.pos(i, alongZ ? plane : a, low ? y0 : y1, alongZ ? a : plane).uv(i, mirror ? 1f - u : u, low ? v1 : v0).col(i, -1);
+			q.pos(i, alongZ ? plane : a, low ? y0 : yTop, alongZ ? a : plane).uv(i, mirror ? 1f - u : u, low ? v1 : v0).col(i, -1);
 		}
 		q.emit(e, mats[variant], d.getStepX(), 0, d.getStepZ(), d, border ? d : null);
 	}
@@ -560,12 +642,20 @@ public final class SnowMesher {
 	 */
 	public static void emitCap(QuadEmitter e, BlockAndTintGetter level, BlockPos pos, TopProfile p, float reveal, float wet, float fieldLevel,
 			TopProfile keep, boolean field, boolean withDrape) {
+		emitCap(e, level, pos, p, reveal, wet, fieldLevel, keep, field, withDrape, true);
+	}
+
+	/** @param dust draw dust on the bare cells too (the live layer leaves it to the chunk mesh) */
+	public static void emitCap(QuadEmitter e, BlockAndTintGetter level, BlockPos pos, TopProfile p, float reveal, float wet, float fieldLevel,
+			TopProfile keep, boolean field, boolean withDrape, boolean dust) {
 		Material.Baked mat = SnowSprites.snow;
 		if (mat == null || reveal <= 0f) {
 			return;
 		}
 		Scratch s = SCRATCH.get();
+		s.wantDust = dust;
 		mask(level, pos, p, Math.min(reveal, 1f), fieldLevel, keep, field, s);
+		s.wantDust = true;
 		Quad q = s.q;
 		q.tint = wet > 0f ? ARGB.srgbLerp(Math.min(1f, wet), -1, 0xFFA9B4BF) : -1;
 		q.ao = TriState.DEFAULT;
@@ -610,7 +700,25 @@ public final class SnowMesher {
 				q.pos(2, bx, y, bz).uv(2, snowU(o, bx, bz), snowV(o, bx, bz)).col(2, -1);
 				q.pos(3, bx, y, az).uv(3, snowU(o, bx, az), snowV(o, bx, az)).col(3, -1);
 				q.emit(e, mat, 0, 1, 0, Direction.UP, null);
+				// Lifted by LIFT, the snow would leave a hairline gap over the block's own top
+				// edge, showing the block's top through it from the side: close it on the
+				// block borders that are open to view.
+				if (ax == 0f) {
+					lip(e, level, pos, q, mat, Direction.WEST, az, bz, hv, y);
+				}
+				if (bx == 1f) {
+					lip(e, level, pos, q, mat, Direction.EAST, az, bz, hv, y);
+				}
+				if (az == 0f) {
+					lip(e, level, pos, q, mat, Direction.NORTH, ax, bx, hv, y);
+				}
+				if (bz == 1f) {
+					lip(e, level, pos, q, mat, Direction.SOUTH, ax, bx, hv, y);
+				}
 			}
+		}
+		if (s.dusty && SnowSprites.dust[0][0] != null) {
+			emitDust(e, pos, p, s, q, o, lightAbove);
 		}
 		if (withDrape && BetterSnowConfig.get().fringe) {
 			q.light = 0;
@@ -618,8 +726,148 @@ public final class SnowMesher {
 		}
 	}
 
+	/**
+	 * A strip of snow from {@code y0} up to {@code y1} along the block border on side d (from
+	 * {@code a0} to {@code a1} along it), unless a full block next to it hides that border.
+	 */
+	private static void lip(QuadEmitter e, BlockAndTintGetter level, BlockPos pos, Quad q, Material.Baked mat, Direction d,
+			float a0, float a1, float y0, float y1) {
+		if (level.getBlockState(pos.relative(d)).isSolidRender()) {
+			return;
+		}
+		boolean alongZ = d.getAxis() == Direction.Axis.X;
+		float plane = d.getAxisDirection().getStep() > 0 ? 1f : 0f;
+		float[] as = {a0, a0, a1, a1}, ys = {y1, y0, y0, y1};
+		for (int i = 0; i < 4; i++) {
+			q.pos(i, alongZ ? plane : as[i], ys[i], alongZ ? as[i] : plane).uv(i, as[i], 1f - ys[i]).col(i, -1);
+		}
+		q.emit(e, mat, d.getStepX(), 0, d.getStepZ(), d, d);
+	}
+
+	/** Plastered snow sits this far out from the face (the fringe, further out, covers it). */
+	private static final float PLASTER_OFFSET = 0.001f;
+
+	/**
+	 * Snow plastered on the faces a wind blew it against: snow grains (the dust textures) over the
+	 * side faces of the block that face into the wind {@code dir}, as thick as {@code stage}.
+	 */
+	public static void emitPlaster(QuadEmitter e, BlockAndTintGetter level, BlockPos pos, TopProfile p, int stage, int[] dir) {
+		if (stage <= 0 || SnowSprites.dust[0][0] == null) {
+			return;
+		}
+		Material.Baked mat = dustMaterial(pos, stage);
+		Quad q = SCRATCH.get().q;
+		q.light = 0;
+		q.ao = TriState.DEFAULT;
+		q.tint = -1;
+		float[] sides = p.sides;
+		for (int k = 0; k < sides.length; k += TopProfile.SIDE) {
+			Direction d = DIRECTIONS[(int) sides[k]];
+			if (d.getStepX() * dir[0] + d.getStepZ() * dir[1] >= 0) {
+				continue; // not facing the wind
+			}
+			float plane = sides[k + 1], min = sides[k + 2], max = sides[k + 3], top = sides[k + 4], bot = sides[k + 5];
+			int step = d.getAxisDirection().getStep();
+			boolean border = step > 0 ? plane > 1f - 1e-3f : plane < 1e-3f;
+			if (border) {
+				BlockState next = level.getBlockState(pos.relative(d));
+				if (next.isSolidRender() || SnowRules.isSnowMaterial(next)) {
+					continue; // the face is hidden
+				}
+			}
+			float o = plane + step * PLASTER_OFFSET;
+			boolean alongZ = d.getAxis() == Direction.Axis.X;
+			boolean flipU = d == Direction.NORTH || d == Direction.EAST;
+			float[] as = {min, min, max, max}, ys = {top, bot, bot, top};
+			for (int i = 0; i < 4; i++) {
+				float a = as[i], y = ys[i];
+				q.pos(i, alongZ ? o : a, y, alongZ ? a : o).uv(i, flipU ? 1f - a : a, 1f - y).col(i, -1);
+			}
+			q.layer = ChunkSectionLayer.TRANSLUCENT;
+			q.emit(e, mat, d.getStepX(), 0, d.getStepZ(), d, border ? d : null);
+			q.layer = null;
+		}
+	}
+
+	/**
+	 * Dust for a block whose snow is drawn live (see VirtualSnow): dust changes only in a few
+	 * stages, so it stays in the chunk mesh (at the meshed level) instead of being redrawn every
+	 * frame with the live snow.
+	 */
+	public static void emitLiveDust(QuadEmitter e, BlockAndTintGetter level, BlockPos pos, TopProfile p) {
+		if (SnowSprites.dust[0][0] == null) {
+			return;
+		}
+		Scratch s = SCRATCH.get();
+		mask(level, pos, p, 1f, -1f, null, true, s);
+		// Cells covered at the meshed level get the densest dust: the live snow above hides it,
+		// and while the snow melts (the live level below the meshed one) the ground under the
+		// shrinking patch is dusted, not bare.
+		float[] h = s.h;
+		for (int i = 0; i < N * N; i++) {
+			if (!Float.isNaN(h[i])) {
+				s.dust[i] = (byte) SnowField.DUST_STAGES;
+				s.dusty = true;
+			}
+		}
+		if (s.dusty) {
+			BlockPos up = pos.above();
+			s.q.tint = -1;
+			s.q.ao = TriState.DEFAULT;
+			emitDust(e, pos, p, s, s.q, orient(pos), LightCoordsUtil.pack(level.getBrightness(LightLayer.BLOCK, up), level.getBrightness(LightLayer.SKY, up)));
+		}
+	}
+
+	/** Dust over the bare cells of a live cap: rectangles of one stage, on the block's own top. */
+	private static void emitDust(QuadEmitter e, BlockPos pos, TopProfile p, Scratch s, Quad q, int o, int lightAbove) {
+		byte[] dust = s.dust;
+		float[] top = p.quant;
+		boolean[] visited = s.visited;
+		Arrays.fill(visited, 0, N * N, false);
+		for (int z = 0; z < N; z++) {
+			for (int x = 0; x < N; x++) {
+				int i = x + z * N;
+				int d = dust[i];
+				if (visited[i] || d == 0 || Float.isNaN(top[i])) {
+					continue;
+				}
+				float hv = top[i];
+				int x1 = x + 1;
+				while (x1 < N && !visited[x1 + z * N] && dust[x1 + z * N] == d && top[x1 + z * N] == hv) {
+					x1++;
+				}
+				int z1 = z + 1;
+				outer:
+				while (z1 < N) {
+					for (int xx = x; xx < x1; xx++) {
+						int j = xx + z1 * N;
+						if (visited[j] || dust[j] != d || top[j] != hv) {
+							break outer;
+						}
+					}
+					z1++;
+				}
+				for (int zz = z; zz < z1; zz++) {
+					for (int xx = x; xx < x1; xx++) {
+						visited[xx + zz * N] = true;
+					}
+				}
+				q.light = hv >= 1f - EPS ? lightAbove : 0;
+				// Below lifted snow (hv + LIFT), above the face: never in the same plane as either.
+				float y = hv + LIFT * 0.5f, ax = x / (float) N, bx = x1 / (float) N, az = z / (float) N, bz = z1 / (float) N;
+				q.pos(0, ax, y, az).uv(0, snowU(o, ax, az), snowV(o, ax, az)).col(0, -1);
+				q.pos(1, ax, y, bz).uv(1, snowU(o, ax, bz), snowV(o, ax, bz)).col(1, -1);
+				q.pos(2, bx, y, bz).uv(2, snowU(o, bx, bz), snowV(o, bx, bz)).col(2, -1);
+				q.pos(3, bx, y, az).uv(3, snowU(o, bx, az), snowV(o, bx, az)).col(3, -1);
+				q.layer = ChunkSectionLayer.TRANSLUCENT;
+				q.emit(e, dustMaterial(pos, d), 0, 1, 0, Direction.UP, null);
+				q.layer = null;
+			}
+		}
+	}
+
 	/** One flat snow sheet over the whole block at height y (snow inside a host, see SnowRules#phantomHeight). */
-	public static void emitPlane(QuadEmitter e, BlockPos pos, float y) {
+	public static void emitPlane(QuadEmitter e, BlockAndTintGetter level, BlockPos pos, float y) {
 		Material.Baked mat = SnowSprites.snow;
 		if (mat == null) {
 			return;
@@ -634,6 +882,35 @@ public final class SnowMesher {
 		q.pos(2, 1, y, 1).uv(2, snowU(o, 1, 1), snowV(o, 1, 1)).col(2, -1);
 		q.pos(3, 1, y, 0).uv(3, snowU(o, 1, 0), snowV(o, 1, 0)).col(3, -1);
 		q.emit(e, mat, 0, 1, 0, Direction.UP, null);
+		// Sides wherever the snow does not go on at this height (no snow layer as deep next to
+		// it, no host standing in the same snow): the sheet ends like a snow layer, not as a
+		// cut-off edge with the host showing under it.
+		for (Direction d : Direction.Plane.HORIZONTAL) {
+			BlockPos np = pos.relative(d);
+			BlockState n = level.getBlockState(np);
+			float bottom = 0f;
+			float nh = SnowRules.snowHeight(n);
+			if (!Float.isNaN(nh)) {
+				if (nh >= y - 1e-4f) {
+					continue;
+				}
+				bottom = nh;
+			} else if (n.isSolidRender()) {
+				continue; // hidden
+			} else if (SnowRules.isPhantomHost(n) && SnowRules.phantomAt(level, np, n)
+				&& Math.abs(SnowRules.phantomHeight(level, np) - y) < 1e-3f) {
+				continue; // the same snow goes on through the next host
+			}
+			boolean alongZ = d.getAxis() == Direction.Axis.X;
+			float plane = d.getAxisDirection().getStep() > 0 ? 1f : 0f;
+			boolean flipU = d == Direction.NORTH || d == Direction.EAST;
+			float[] as = {0f, 0f, 1f, 1f}, ys = {y, bottom, bottom, y};
+			for (int i = 0; i < 4; i++) {
+				float a = as[i];
+				q.pos(i, alongZ ? plane : a, ys[i], alongZ ? a : plane).uv(i, flipU ? 1f - a : a, 1f - ys[i]).col(i, -1);
+			}
+			q.emit(e, mat, d.getStepX(), 0, d.getStepZ(), d, null);
+		}
 	}
 
 	private static float lerp(float a, float b, float t) {
@@ -649,6 +926,8 @@ public final class SnowMesher {
 		TriState ao = TriState.DEFAULT;
 		/** Colour multiplier for every vertex (wet snow). */
 		int tint = -1;
+		/** Chunk layer for the next quads, or null for the material's own. */
+		ChunkSectionLayer layer;
 
 		Quad pos(int i, float px, float py, float pz) {
 			x[i] = px;
@@ -689,6 +968,9 @@ public final class SnowMesher {
 			e.lightmap(light, light, light, light);
 			e.ambientOcclusion(ao);
 			e.materialBake(mat, MutableQuadView.BAKE_NORMALIZED);
+			if (layer != null) {
+				e.chunkLayer(layer);
+			}
 			e.emit();
 		}
 	}

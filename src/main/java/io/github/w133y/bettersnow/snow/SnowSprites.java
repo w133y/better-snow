@@ -1,6 +1,7 @@
 package io.github.w133y.bettersnow.snow;
 
 import io.github.w133y.bettersnow.BetterSnow;
+import io.github.w133y.bettersnow.core.SnowField;
 import net.minecraft.client.resources.model.ModelBaker;
 import net.minecraft.client.resources.model.sprite.Material;
 import net.minecraft.resources.Identifier;
@@ -16,6 +17,8 @@ public final class SnowSprites {
 	public static volatile Material.Baked footprintBoot;
 	public static volatile Material.Baked footprintPaw;
 	public static volatile Material.Baked[] icicles = new Material.Baked[4];
+	/** Dust on bare ground before snow covers it: [stage 1..3][variant]. */
+	public static volatile Material.Baked[][] dust = new Material.Baked[SnowField.DUST_STAGES][2];
 
 	private SnowSprites() {
 	}
@@ -47,6 +50,13 @@ public final class SnowSprites {
 			ic[i] = get(baker, BetterSnow.id("block/icicle_" + i));
 		}
 		icicles = ic;
+		Material.Baked[][] du = new Material.Baked[SnowField.DUST_STAGES][2];
+		for (int i = 0; i < SnowField.DUST_STAGES; i++) {
+			for (int j = 0; j < 2; j++) {
+				du[i][j] = get(baker, BetterSnow.id("block/snow_dust_" + (i + 1) + "_" + j));
+			}
+		}
+		dust = du;
 	}
 
 	private static Material.Baked get(ModelBaker baker, Identifier id) {

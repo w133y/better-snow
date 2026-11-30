@@ -376,7 +376,7 @@ public final class SnowAnimations {
 		a.live.clear();
 		var e = a.live.emitter();
 		if (a.cap) {
-			SnowMesher.emitCap(e, a.source, a.pos, SnowRules.profileOf(a.state), p, wet, a.fieldLevel, a.keep, true, true);
+			SnowMesher.emitCap(e, a.source, a.pos, SnowRules.profileOf(a.state), p, wet, a.fieldLevel, a.keep, true, true, false);
 		}
 		if (a.phantom) {
 			SnowMesher.emitCap(e, a.source, a.pos, TopProfile.flat(a.phantomY), p, wet, -1f, null, false, false);
@@ -439,7 +439,7 @@ public final class SnowAnimations {
 		if (level == null) {
 			return;
 		}
-		float partial = ctx.levelState().worldPartialTicks;
+		float partial = Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false);
 		Vec3 cam = ctx.levelState().cameraRenderState.pos;
 		PoseStack ps = ctx.poseStack();
 		for (Anim a : ANIMS.values()) {

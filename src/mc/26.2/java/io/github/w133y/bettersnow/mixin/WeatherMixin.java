@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * Only ClientLevel is touched, so the (integrated) server's real weather never changes.
  */
 @Mixin(ClientLevel.class)
-abstract class ClientLevelWeatherMixin {
+abstract class WeatherMixin {
 	@Inject(method = "getPrecipitationAt", at = @At("RETURN"), cancellable = true)
 	private void bettersnow$virtualSnowfall(BlockPos pos, CallbackInfoReturnable<Biome.Precipitation> cir) {
 		if (cir.getReturnValue() == Biome.Precipitation.RAIN && BetterSnowConfig.get().virtualSnow

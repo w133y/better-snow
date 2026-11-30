@@ -53,24 +53,39 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		return m instanceof SnowyModel s ? s.wrapped : m;
 	}
 
+	/** Sodium's section view class, once seen (asking a class for its name every block is slow). */
+	private static volatile Class<?> sodiumSlice;
+
 	private static boolean isChunkMeshing(BlockAndTintGetter level) {
-		return level instanceof RenderSectionRegion || level.getClass().getName().equals(SODIUM_SLICE);
+		if (level instanceof RenderSectionRegion) {
+			return true;
+		}
+		Class<?> c = level.getClass();
+		if (c == sodiumSlice) {
+			return true;
+		}
+		if (sodiumSlice == null && c.getName().equals(SODIUM_SLICE)) {
+			sodiumSlice = c;
+			return true;
+		}
+		return false;
 	}
 
 	/** Every snow decoration that belongs at this position, ignoring animations. */
 	public static int computeFlags(BlockAndTintGetter level, BlockPos pos, BlockState state) {
-		if (state.isAir()) {
+		int own = SnowRules.flags(state);
+		if ((own & StateFlags.AIR) != 0) {
 			return 0;
 		}
-		if (SnowRules.isSnowMaterial(state)) {
+		if ((own & StateFlags.SNOW) != 0) {
 			return SELF;
 		}
-		// A block buried under another (no snow, plant or fence on top of it) gets nothing,
-		// unless it is a plant or fence itself or can frost: most blocks of a chunk end here.
-		BlockState up = level.getBlockState(pos.above());
-		if (!up.isAir() && !SnowRules.isSnowMaterial(up) && !SnowRules.isPhantomHost(up) && !SnowRules.isPhantomHost(state)
-			&& !(Frost.phase() > 0f && Frost.isFrostable(state))) {
-			return 0;
+		// A block buried under another (no snow, plant or fence on top of it) gets nothing, unless
+		// it is a plant or fence itself: most blocks of a chunk end here, on two cached flags.
+		int up = SnowRules.flags(level.getBlockState(pos.above()));
+		if ((up & (StateFlags.AIR | StateFlags.SNOW | StateFlags.HOST)) == 0 && (own & StateFlags.HOST) == 0) {
+			// Leaves inside a canopy still grey with their tree.
+			return (own & StateFlags.LEAVES) != 0 && SnowRules.leafSnow(level, pos, state) > 0f ? WHITE : 0;
 		}
 		int f = 0;
 		if (SnowRules.phantomAt(level, pos, state) && SnowRules.phantomHeight(level, pos) > 0f) {
@@ -82,13 +97,15 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		} else if (SnowRules.capEligible(level, pos, state)) {
 			f |= CAP;
 		}
-		if (SnowRules.whiteLeaves(state, above || (f & CAP) != 0)) {
+		if (SnowRules.leafSnow(level, pos, state) > 0f) {
 			f |= WHITE;
 		}
-		if ((f & (CAP | SNOW_ABOVE | PHANTOM)) == 0 && Frost.applies(level, pos, state)) {
+		// A cap with only dust on it (virtual snow coming) is no snow yet: frost and no icicles.
+		boolean snowTop = (f & SNOW_ABOVE) != 0 || (f & CAP) != 0 && SnowRules.snowLies(level, pos);
+		if ((f & (SNOW_ABOVE | PHANTOM)) == 0 && !snowTop && Frost.applies(level, pos, state)) {
 			f |= FROST;
 		}
-		if (Icicles.at(level, pos, state, (f & (CAP | SNOW_ABOVE)) != 0)) {
+		if (Icicles.at(level, pos, state, snowTop)) {
 			f |= ICICLES;
 		}
 		return f;
@@ -154,7 +171,8 @@ public final class SnowyModel extends WrapperBlockStateModel {
 
 		TopProfile profile = TopProfile.of(baseState, base);
 		boolean leaves = (f & WHITE) != 0;
-		boolean snowTop = (f & (CAP | SNOW_ABOVE)) != 0;
+		// Snow lies on top (a cap with only dust on it does not count: no clumps, no plaster).
+		boolean snowTop = (f & SNOW_ABOVE) != 0 || (f & CAP) != 0 && SnowRules.snowLies(level, pos);
 		// Leaves get snow clumps hanging off their sides; everything else drapes plain snow
 		// over the top edges of its side faces (see SnowMesher).
 		boolean leafFringe = cfg.fringe && leaves && profile.any && snowTop;
@@ -176,8 +194,8 @@ public final class SnowyModel extends WrapperBlockStateModel {
 			} else if (!withBlock) {
 				emitter.pushTransform(q -> false);
 			}
-			// Leaves under snow get snow clumps (the overlay, which animates), not a tint that would flip.
-			boolean tint = withBlock && (f & FROST) != 0;
+			// Frost on plants, and snowy leaves greyed by their biome colour (see Frost#tinter).
+			boolean tint = withBlock && (f & (FROST | WHITE)) != 0;
 			if (tint) {
 				emitter.pushTransform(Frost.tinter(level, pos, baseState, f));
 			}
@@ -197,6 +215,8 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		}
 		if (paint) {
 			SnowMesher.emitTops(emitter, level, pos, profile, drape);
+		} else if (liveHere) {
+			SnowMesher.emitLiveDust(emitter, level, pos, profile);
 		}
 		// The cap itself only in the chunk mesh: animation snapshots draw it live.
 		boolean lifted = withBlock && (f & CAP) != 0 && !liveHere && !paint;
@@ -214,7 +234,7 @@ public final class SnowyModel extends WrapperBlockStateModel {
 				});
 			}
 			if (sheet) {
-				SnowMesher.emitPlane(emitter, pos, SnowRules.phantomHeight(level, pos));
+				SnowMesher.emitPlane(emitter, level, pos, SnowRules.phantomHeight(level, pos));
 			}
 			if (lifted) {
 				SnowMesher.emitCap(emitter, level, pos, profile, 1f, 0f, -1f, null, true, drape);
@@ -226,6 +246,11 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		if ((f & SNOW_ABOVE) != 0 && drape) {
 			SnowMesher.emitDrapeUnder(emitter, level, pos, profile);
 		}
+		// Snow that fell in a steady wind is plastered on the faces it was blown against.
+		int[] wind = io.github.w133y.bettersnow.compat.Wind.settled();
+		if (withBlock && wind != null && snowTop && !leaves && cfg.fringe && profile.any) {
+			SnowMesher.emitPlaster(emitter, level, pos, profile, plasterStage(level, pos), wind);
+		}
 		if (leafFringe) {
 			Fringe.emit(emitter, col, pos, profile, (f & CAP) == 0, SnowSprites.leaves);
 		}
@@ -235,6 +260,16 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		if ((f & ICICLES) != 0) {
 			Icicles.emit(emitter, level, pos, baseState);
 		}
+	}
+
+	/** How thick plastered snow is here (0..3): with the snow lying around. */
+	private static int plasterStage(BlockAndTintGetter level, BlockPos pos) {
+		if (Climate.naturallySnowy(level, pos)) {
+			float n = NaturalSnow.level();
+			return 1 + (n >= 0.7f ? 1 : 0) + (n >= 0.85f ? 1 : 0);
+		}
+		float a = VirtualSnow.amount();
+		return a >= 0.6f ? 3 : a >= 0.35f ? 2 : a >= 0.12f ? 1 : 0;
 	}
 
 	@Override

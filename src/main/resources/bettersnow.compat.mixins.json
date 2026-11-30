@@ -3,6 +3,6 @@
 	"package": "io.github.w133y.bettersnow.mixincompat",
 	"plugin": "io.github.w133y.bettersnow.mixincompat.CompatMixinPlugin",
 	"compatibilityLevel": "JAVA_25",
-	"client": ["ImmersiveVfxTagsMixin"],
+	"client": ["ImmersiveVfxTagsMixin", "ParticleRainSnowMixin"],
 	"injectors": { "defaultRequire": 0 }
 }

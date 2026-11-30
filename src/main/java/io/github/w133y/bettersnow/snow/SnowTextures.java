@@ -51,6 +51,12 @@ public final class SnowTextures implements SpriteSource {
 			for (String name : FROM_ICE) {
 				add(resources, out, name, null, size);
 			}
+			// Dust: scattered snow grains, each stage keeping the grains of the one before.
+			for (int stage = 1; stage <= io.github.w133y.bettersnow.core.SnowField.DUST_STAGES; stage++) {
+				for (int variant = 0; variant < 2; variant++) {
+					put(out, BetterSnow.id("block/snow_dust_" + stage + "_" + variant), dust(snow, size, stage, variant), size);
+				}
+			}
 		} catch (IOException | RuntimeException e) {
 			BetterSnow.LOGGER.warn("Could not build snow textures from the current resource packs", e);
 		}
@@ -70,7 +76,11 @@ public final class SnowTextures implements SpriteSource {
 		try (NativeImage m = mask) {
 			image = derive(m, base, size);
 		}
-		Identifier id = BetterSnow.id("block/" + name);
+		put(out, BetterSnow.id("block/" + name), image, size);
+	}
+
+	/** Adds a generated square image to the atlas under {@code id}. */
+	private static void put(Output out, Identifier id, NativeImage image, int size) {
 		out.add(id, new DiscardableLoader() {
 			private NativeImage pending = image;
 
@@ -111,6 +121,45 @@ public final class SnowTextures implements SpriteSource {
 				int g = ((b >> 8) & 0xFF) * ((m >> 8) & 0xFF) / 255;
 				int bl = (b & 0xFF) * (m & 0xFF) / 255;
 				out.setPixel(x, y, a << 24 | r << 16 | g << 8 | bl);
+			}
+		}
+		return out;
+	}
+
+	/** Share of the pixels that are snow grains at each dust stage. */
+	private static final float[] DUST_DENSITY = {0.1f, 0.2f, 0.32f, 0.46f, 0.6f};
+	/** Opacity of the grains (from, to) at each stage: thin powder first, firmer later. */
+	private static final float[][] DUST_GRAIN = {{0.25f, 0.55f}, {0.3f, 0.65f}, {0.4f, 0.8f}, {0.55f, 0.9f}, {0.75f, 1f}};
+	/**
+	 * Even veil of snow over the whole texture at each stage: the ground pales over, and the last
+	 * stage is nearly white, so the step to solid snow is barely there.
+	 */
+	private static final float[] DUST_VEIL = {0f, 0.1f, 0.24f, 0.42f, 0.64f};
+
+	/**
+	 * Powder snow over bare ground, drawn see-through: scattered grains of varying opacity over a
+	 * faint veil, both growing with the stage, so the ground pales gradually into snow instead of
+	 * filling up with hard white dots. Each stage keeps the grains of the stages before it.
+	 * Coloured like the snow texture at each pixel, so it matches the snow it turns into.
+	 */
+	static NativeImage dust(NativeImage snow, int size, int stage, int variant) {
+		NativeImage out = new NativeImage(size, size, true);
+		int k = stage - 1;
+		for (int y = 0; y < size; y++) {
+			for (int x = 0; x < size; x++) {
+				float r = io.github.w133y.bettersnow.core.Noise.hash01(x, variant, y, 521 + size);
+				float a = DUST_VEIL[k];
+				if (r < DUST_DENSITY[k]) {
+					float t = io.github.w133y.bettersnow.core.Noise.hash01(x, variant, y, 522 + size);
+					a = Math.max(a, DUST_GRAIN[k][0] + (DUST_GRAIN[k][1] - DUST_GRAIN[k][0]) * t);
+				}
+				int alpha = Math.round(a * 255f);
+				if (alpha == 0) {
+					out.setPixel(x, y, 0);
+					continue;
+				}
+				int s = snow == null ? 0xFFFFFFFF : snow.getPixel(x * snow.getWidth() / size, y * snow.getWidth() / size);
+				out.setPixel(x, y, alpha << 24 | (s & 0xFFFFFF));
 			}
 		}
 		return out;

@@ -8,9 +8,6 @@ import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.levelgen.LegacyRandomSource;
-import net.minecraft.world.level.levelgen.WorldgenRandom;
-import net.minecraft.world.level.levelgen.synth.SimplexNoise;
 
 /**
  * Client-side climate queries usable from chunk-meshing threads.
@@ -24,8 +21,6 @@ public final class Climate {
 	private static final float T_MIN = -1.0f;
 	private static final float T_RANGE = 3.0f;
 	public static final float SNOW_THRESHOLD = 0.15f;
-	// Same construction as Biome.TEMPERATURE_NOISE so the height snow line matches vanilla.
-	private static final SimplexNoise HEIGHT_NOISE = new SimplexNoise(new WorldgenRandom(new LegacyRandomSource(1234L)), true);
 
 	public static final ColorResolver RESOLVER = (biome, x, z) -> encode(biome);
 
@@ -62,7 +57,7 @@ public final class Climate {
 		float t = ((c >> 16) & 0xFF) / 255f * T_RANGE + T_MIN;
 		int snowLevel = seaLevel() + 17;
 		if (pos.getY() > snowLevel) {
-			float v = HEIGHT_NOISE.get(pos.getX() / 8.0F, pos.getZ() / 8.0F) * 8.0f;
+			float v = io.github.w133y.bettersnow.Mc.temperatureNoise(pos.getX(), pos.getZ());
 			t -= (v + pos.getY() - snowLevel) * 0.05f / 40.0f;
 		}
 		return t;

@@ -4,7 +4,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
-import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions;
 
 /**
  * Builds a snowy test scene and takes screenshots from several angles.
@@ -31,6 +30,10 @@ public class SnowSceneTest implements FabricClientGameTest {
 			mapRun(context, System.getProperty("bettersnow.map"));
 			return;
 		}
+		if (System.getProperty("bettersnow.bench") != null) {
+			benchRun(context, !"off".equals(System.getProperty("bettersnow.bench")));
+			return;
+		}
 		if (System.getProperty("bettersnow.gif") != null) {
 			gifRun(context);
 			return;
@@ -40,15 +43,15 @@ public class SnowSceneTest implements FabricClientGameTest {
 			return;
 		}
 		context.runOnClient(mc -> {
-			if (!mc.gui.hud.isHidden()) mc.gui.hud.toggle();
+			TestMc.hideHud(mc);
 			mc.options.renderDistance().set(6);
 		});
 		try (TestSingleplayerContext sp = context.worldBuilder().create()) {
 			TestServerContext server = sp.getServer();
-			sp.getConnection().waitForChunksRender();
+			TestMc.waitForChunksRender(sp);
 			buildScene(server);
 			context.waitTicks(40);
-			sp.getConnection().waitForChunksRender();
+			TestMc.waitForChunksRender(sp);
 			for (String[] shot : SHOTS) {
 				shoot(context, sp, server, shot[0], shot[1]);
 			}
@@ -67,29 +70,29 @@ public class SnowSceneTest implements FabricClientGameTest {
 			shoot(context, sp, server, "anim_before", "0.5 -59.0 18.3 0 25");
 			server.runCommand("setblock 0 " + Y + " 20 oak_fence");
 			context.waitTicks(18);
-			context.takeScreenshot(TestScreenshotOptions.of("anim_grow_early").withSize(1280, 720).disableCounterPrefix());
+			TestMc.shot(context, "anim_grow_early");
 			context.waitTicks(22);
-			context.takeScreenshot(TestScreenshotOptions.of("anim_grow_mid").withSize(1280, 720).disableCounterPrefix());
+			TestMc.shot(context, "anim_grow_mid");
 			context.waitTicks(60);
-			sp.getConnection().waitForChunksRender();
-			context.takeScreenshot(TestScreenshotOptions.of("anim_grow_done").withSize(1280, 720).disableCounterPrefix());
+			TestMc.waitForChunksRender(sp);
+			TestMc.shot(context, "anim_grow_done");
 			server.runCommand("setblock 1 " + Y + " 20 snow[layers=3]");
 			context.waitTicks(12);
-			context.takeScreenshot(TestScreenshotOptions.of("anim_layer_mid").withSize(1280, 720).disableCounterPrefix());
+			TestMc.shot(context, "anim_layer_mid");
 			context.waitTicks(50);
 			// The layer gains layers: grows from its old height, no jump.
 			server.runCommand("setblock 1 " + Y + " 20 snow[layers=6]");
 			context.waitTicks(25);
-			context.takeScreenshot(TestScreenshotOptions.of("anim_layer_up_mid").withSize(1280, 720).disableCounterPrefix());
+			TestMc.shot(context, "anim_layer_up_mid");
 			context.waitTicks(70);
 			server.runCommand("setblock 1 " + Y + " 20 air");
 			context.waitTicks(20);
-			context.takeScreenshot(TestScreenshotOptions.of("anim_melt_mid").withSize(1280, 720).disableCounterPrefix());
+			TestMc.shot(context, "anim_melt_mid");
 			context.waitTicks(100);
 			// A fence joins the capped one: only the new rail's snow settles in.
 			server.runCommand("setblock -1 " + Y + " 20 oak_fence");
 			context.waitTicks(30);
-			context.takeScreenshot(TestScreenshotOptions.of("anim_fence_join_mid").withSize(1280, 720).disableCounterPrefix());
+			TestMc.shot(context, "anim_fence_join_mid");
 			context.waitTicks(100);
 			snap(context, sp, "anim_fence_join_done");
 
@@ -119,22 +122,22 @@ public class SnowSceneTest implements FabricClientGameTest {
 			// Settings screens.
 			context.setScreen(() -> new io.github.w133y.bettersnow.config.BetterSnowScreen(null));
 			context.waitTicks(5);
-			context.takeScreenshot(TestScreenshotOptions.of("screen_modmenu").withSize(1280, 720).disableCounterPrefix());
+			TestMc.shot(context, "screen_modmenu");
 			// Hovering an option shows its description, PC load and a preview picture.
 			hoverOption(context, "fringe");
 			context.waitTicks(20);
-			context.takeScreenshot(TestScreenshotOptions.of("screen_preview").withSize(1280, 720).disableCounterPrefix());
+			TestMc.shot(context, "screen_preview");
 			context.setScreen(() -> null);
 			if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium")) {
 				context.runOnClient(mc -> {
 					try {
-						mc.gui.setScreen(sodiumPage());
+						TestMc.setScreen(mc, sodiumPage());
 					} catch (Exception e) {
 						throw new RuntimeException(e);
 					}
 				});
 				context.waitTicks(5);
-				context.takeScreenshot(TestScreenshotOptions.of("screen_sodium").withSize(1280, 720).disableCounterPrefix());
+				TestMc.shot(context, "screen_sodium");
 				context.setScreen(() -> null);
 			}
 
@@ -170,9 +173,9 @@ public class SnowSceneTest implements FabricClientGameTest {
 			snap(context, sp, "fence_v_bare");
 			ramp(context, 0f, 0.9f, 60, sp, null);
 			context.waitTicks(20);
-			context.takeScreenshot(TestScreenshotOptions.of("fence_v_grow_a").withSize(1280, 720).disableCounterPrefix());
+			TestMc.shot(context, "fence_v_grow_a");
 			context.waitTicks(25);
-			context.takeScreenshot(TestScreenshotOptions.of("fence_v_grow_b").withSize(1280, 720).disableCounterPrefix());
+			TestMc.shot(context, "fence_v_grow_b");
 			context.waitTicks(120);
 			snap(context, sp, "fence_v_full");
 			server.runCommand("weather clear");
@@ -190,7 +193,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 			// Frost: dawn in a cold (taiga) biome.
 			server.runCommand("time set 23500");
 			context.waitTicks(20);
-			sp.getConnection().waitForChunksRender();
+			TestMc.waitForChunksRender(sp);
 			shoot(context, sp, server, "frost", "19.5 -58.3 13.5 0 32");
 		}
 	}
@@ -200,15 +203,15 @@ public class SnowSceneTest implements FabricClientGameTest {
 		context.runOnClient(mc -> mc.options.renderDistance().set(6));
 		try (TestSingleplayerContext sp = context.worldBuilder().create()) {
 			TestServerContext s = sp.getServer();
-			sp.getConnection().waitForChunksRender();
+			TestMc.waitForChunksRender(sp);
 			buildScene(s);
 			cmd(s, "title @a times 5 90 15");
 			context.waitTicks(40);
-			sp.getConnection().waitForChunksRender();
+			TestMc.waitForChunksRender(sp);
 			cmd(s, "fillbiome " + (TX - 4) + " -64 " + (TZ - 4) + " " + (TX + 18) + " -40 " + (TZ + 18) + " minecraft:snowy_plains");
 			buildTerrain(s, TX, TZ, true);
 			context.waitTicks(40);
-			sp.getConnection().waitForChunksRender();
+			TestMc.waitForChunksRender(sp);
 			String[] at = {at(TX, 7, 5.5, -6, 0, 35)};
 
 			// 1. Uneven ground in a snowy biome.
@@ -249,7 +252,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 			buildTerrain(s, VX, TZ, false);
 			String vclose = at(VX, 10.4, 1.6, 4.0, 40, 30), vwide = at(VX, 7, 5.5, -6, 0, 35);
 			at[0] = fly(context, s, at[0], vwide, 100);
-			sp.getConnection().waitForChunksRender();
+			TestMc.waitForChunksRender(sp);
 			say(s, "Рівнина без снігу. Починається снігопад");
 			cmd(s, "weather rain");
 			context.waitTicks(40);
@@ -299,7 +302,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 	 */
 	private static void mapRun(ClientGameTestContext context, String source) {
 		context.runOnClient(mc -> {
-			if (!mc.gui.hud.isHidden()) mc.gui.hud.toggle();
+			TestMc.hideHud(mc);
 			mc.options.renderDistance().set(6);
 		});
 		java.nio.file.Path from = java.nio.file.Path.of(source);
@@ -327,7 +330,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 	 */
 	private static void buildRun(ClientGameTestContext context, String file) {
 		context.runOnClient(mc -> {
-			if (!mc.gui.hud.isHidden()) mc.gui.hud.toggle();
+			TestMc.hideHud(mc);
 			mc.options.renderDistance().set(6);
 		});
 		try (TestSingleplayerContext sp = context.worldBuilder().create()) {
@@ -494,7 +497,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 		cmd(s, "weather rain");
 		ramp(context, 0f, 0.45f, 120, sp, prefix + "virtual_grow");
 		context.waitTicks(20);
-		context.takeScreenshot(TestScreenshotOptions.of(prefix + "virtual_45").withSize(1280, 720).disableCounterPrefix());
+		TestMc.shot(context, prefix + "virtual_45");
 		ramp(context, 0.45f, 1f, 120, sp, null);
 		// A clear night: the snow stays and is baked back into the chunk mesh.
 		cmd(s, "weather clear");
@@ -552,7 +555,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 	/** Waits for chunks to render, but a real map may still be generating far chunks: then just go on. */
 	private static void settle(ClientGameTestContext context, TestSingleplayerContext sp) {
 		try {
-			sp.getConnection().waitForChunksRender();
+			TestMc.waitForChunksRender(sp);
 		} catch (AssertionError e) {
 			context.waitTicks(20);
 		}
@@ -563,7 +566,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 		context.waitTicks(30);
 		settle(context, sp);
 		context.waitTicks(5);
-		context.takeScreenshot(TestScreenshotOptions.of(name).withSize(1280, 720).disableCounterPrefix());
+		TestMc.shot(context, name);
 	}
 
 	private static void copyTree(java.nio.file.Path from, java.nio.file.Path to) throws java.io.IOException {
@@ -617,7 +620,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 	private static void hoverOption(ClientGameTestContext context, String key) {
 		double[] at = context.computeOnClient(mc -> {
 			String name = net.minecraft.client.resources.language.I18n.get("bettersnow.option." + key);
-			net.minecraft.client.gui.components.AbstractWidget w = findWidget(mc.gui.screen(), name);
+			net.minecraft.client.gui.components.AbstractWidget w = findWidget(TestMc.screen(mc), name);
 			if (w == null) {
 				throw new AssertionError("no settings row for " + name);
 			}
@@ -642,6 +645,92 @@ public class SnowSceneTest implements FabricClientGameTest {
 		return null;
 	}
 
+	// --- performance bench (-Pbench=on|off, with -Pprofile) ---------------------------------
+
+	/**
+	 * Plays a typical session in a generated world (render distance 12) and reports, per phase,
+	 * how long each client tick + frame took and how much re-meshing the mod asked for. With
+	 * "off" every Better Snow feature is disabled, which gives the baseline to compare with.
+	 */
+	private static void benchRun(ClientGameTestContext context, boolean on) {
+		java.util.List<Long> loops = new java.util.ArrayList<>();
+		long[] last = {0};
+		net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+			long now = System.nanoTime();
+			if (last[0] != 0) {
+				loops.add(now - last[0]);
+			}
+			last[0] = now;
+		});
+		context.runOnClient(mc -> {
+			TestMc.hideHud(mc);
+			mc.options.renderDistance().set(12);
+			io.github.w133y.bettersnow.config.BetterSnowConfig cfg = io.github.w133y.bettersnow.config.BetterSnowConfig.get().copy();
+			if (on) {
+				// The settings the slowdown was reported with: virtual snow everywhere.
+				cfg.virtualSnow = true;
+				cfg.temperatureOffset = -2f;
+			} else {
+				cfg.caps = cfg.fringe = cfg.phantomSnow = cfg.capGaps = cfg.whiteLeaves = false;
+				cfg.snowUnderTrees = cfg.footprints = cfg.animations = cfg.frost = cfg.icicles = cfg.virtualSnow = false;
+			}
+			io.github.w133y.bettersnow.config.BetterSnowConfig.set(cfg);
+		});
+		try (TestSingleplayerContext sp = context.worldBuilder().adjustSettings(ui -> {
+			var presets = ui.getSettings().worldgenLoadContext().lookupOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET);
+			ui.setWorldType(new net.minecraft.client.gui.screens.worldselection.WorldCreationUiState.WorldTypeEntry(
+				presets.getOrThrow(net.minecraft.world.level.levelgen.presets.WorldPresets.NORMAL)));
+			ui.setSeed(GIF_SEED);
+			ui.setGenerateStructures(true);
+		}).create()) {
+			TestServerContext s = sp.getServer();
+			cmd(s, "gamemode spectator @a");
+			cmd(s, "time set 2500");
+			cmd(s, "weather clear");
+			int[] v = s.computeOnServer(server -> village(server, net.minecraft.world.level.levelgen.structure.BuiltinStructures.VILLAGE_PLAINS));
+			double y = v[1] + 18;
+			arrive(context, sp, s, look(v[0], y, v[2], v[0] + 40, v[1], v[2]));
+			benchPhase(context, loops, "idle", 200, null);
+			benchPhase(context, loops, "fly", 400, i -> cmd(s, "tp @p " + look(v[0] + i * 0.6, y, v[2], v[0] + i * 0.6 + 40, v[1], v[2])));
+			benchPhase(context, loops, "settle after fly", 200, null);
+			cmd(s, "weather rain");
+			benchPhase(context, loops, "snowfall", 600, null);
+			cmd(s, "weather thunder");
+			benchPhase(context, loops, "thunder", 200, null);
+			cmd(s, "weather clear");
+			benchPhase(context, loops, "clearing", 300, null);
+			cmd(s, "time set 12000");
+			benchPhase(context, loops, "dusk", 240, i -> cmd(s, "time add 25"));
+			cmd(s, "time set 23000");
+			benchPhase(context, loops, "dawn", 160, i -> cmd(s, "time add 25"));
+		}
+	}
+
+	private static void benchPhase(ClientGameTestContext context, java.util.List<Long> loops, String name, int ticks,
+			java.util.function.IntConsumer perTick) {
+		context.runOnClient(mc -> {
+			loops.clear();
+			io.github.w133y.bettersnow.Profiling.reset();
+		});
+		// Wall-clock marks to split the JFR samples by phase.
+		System.out.println("[bettersnow-bench] begin " + name + " " + java.time.LocalTime.now());
+		for (int i = 0; i < ticks; i++) {
+			if (perTick != null) {
+				perTick.accept(i);
+			}
+			context.waitTick();
+		}
+		context.runOnClient(mc -> {
+			long[] t = loops.stream().mapToLong(Long::longValue).sorted().toArray();
+			double avg = java.util.Arrays.stream(t).average().orElse(0) / 1e6;
+			double p99 = t.length == 0 ? 0 : t[Math.min(t.length - 1, (int) (t.length * 0.99))] / 1e6;
+			double max = t.length == 0 ? 0 : t[t.length - 1] / 1e6;
+			System.out.println("[bettersnow-bench] end " + name + " " + java.time.LocalTime.now());
+			System.out.printf("[bettersnow-bench] %-16s loop avg %6.2f ms, p99 %7.2f ms, max %7.2f ms | %s%n",
+				name, avg, p99, max, io.github.w133y.bettersnow.Profiling.report());
+		});
+	}
+
 	// --- frame sequences for the mod page (-Pgif) ------------------------------------------
 
 	private static final String GIF_SEED = "1209";
@@ -653,7 +742,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 	 */
 	private static void gifRun(ClientGameTestContext context) {
 		context.runOnClient(mc -> {
-			if (!mc.gui.hud.isHidden()) mc.gui.hud.toggle();
+			TestMc.hideHud(mc);
 			mc.options.renderDistance().set(8);
 		});
 		try (TestSingleplayerContext sp = context.worldBuilder().adjustSettings(ui -> {
@@ -719,7 +808,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 	}
 
 	private static void frame(ClientGameTestContext context, String scene, int i) {
-		context.takeScreenshot(TestScreenshotOptions.of(String.format("gif_%s_%03d", scene, i)).withSize(1280, 720).disableCounterPrefix());
+		TestMc.shot(context, String.format("gif_%s_%03d", scene, i));
 	}
 
 	/** A snowy village from every side: the camera circles it once. */
@@ -882,12 +971,12 @@ public class SnowSceneTest implements FabricClientGameTest {
 	/** Only the terrain part of the run (-Pterrain), for quicker checks. */
 	private static void terrainOnly(ClientGameTestContext context) {
 		context.runOnClient(mc -> {
-			if (!mc.gui.hud.isHidden()) mc.gui.hud.toggle();
+			TestMc.hideHud(mc);
 			mc.options.renderDistance().set(6);
 		});
 		try (TestSingleplayerContext sp = context.worldBuilder().create()) {
 			TestServerContext s = sp.getServer();
-			sp.getConnection().waitForChunksRender();
+			TestMc.waitForChunksRender(sp);
 			cmd(s, "time set 6000");
 			cmd(s, "weather clear");
 			cmd(s, "gamemode spectator @a");
@@ -1007,15 +1096,26 @@ public class SnowSceneTest implements FabricClientGameTest {
 		shoot(context, sp, s, "v_before", vwide);
 		context.runOnClient(mc -> io.github.w133y.bettersnow.Profiling.reset());
 		cmd(s, "weather rain");
+		// Let the game see the snowfall start on bare ground first (with a wind mod the field then
+		// turns to the wind: patches along it, drifts behind obstacles).
+		context.waitTicks(40);
 		ramp(context, 0f, 0.5f, 80, sp, "v_grow_mid");
+		// Low and close at the hill's edge while the snow is live: no hairline under its top edge.
+		shoot(context, sp, s, "v_edge", at(VX, 6.6, 1.45, 6.5, 90, 14));
+		shoot(context, sp, s, "v_wide2", vwide);
 		context.waitTicks(30);
 		snap(context, sp, "v_50");
 		ramp(context, 0.5f, 0.9f, 60, sp, null);
 		context.waitTicks(30);
 		snap(context, sp, "v_90");
 		context.runOnClient(mc -> System.out.println("[bettersnow-test] profile virtual snowfall: " + io.github.w133y.bettersnow.Profiling.report()));
+		context.runOnClient(mc -> System.out.println("[bettersnow-test] wind: available " + io.github.w133y.bettersnow.compat.Wind.available()
+			+ ", settled " + java.util.Arrays.toString(io.github.w133y.bettersnow.compat.Wind.settled())
+			+ ", field " + java.util.Arrays.toString(io.github.w133y.bettersnow.core.SnowField.windDir())));
 		shoot(context, sp, s, "v_close", vclose);
 		shoot(context, sp, s, "v_hill", vhill);
+		// From the other side: with a wind mod, snow is plastered on the faces turned to the wind.
+		shoot(context, sp, s, "v_wind", at(VX, 7, 5.5, 22, 180, 35));
 		shoot(context, sp, s, "v_tree", at(VX, 15.5, 2.2, 8.5, 40, 25));
 		// Clear night: the snow just lies there.
 		cmd(s, "weather clear");
@@ -1048,7 +1148,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 		for (int i = 0; i < ticks.length; i++) {
 			context.waitTicks(ticks[i] - done);
 			done = ticks[i];
-			context.takeScreenshot(TestScreenshotOptions.of(name + "_" + (char) ('a' + i)).withSize(1280, 720).disableCounterPrefix());
+			TestMc.shot(context, name + "_" + (char) ('a' + i));
 		}
 	}
 
@@ -1090,7 +1190,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 			virtualLevel(context, v);
 			context.waitTick();
 			if (midShot != null && i == ticks / 2) {
-				context.takeScreenshot(TestScreenshotOptions.of(midShot).withSize(1280, 720).disableCounterPrefix());
+				TestMc.shot(context, midShot);
 			}
 		}
 	}
@@ -1100,9 +1200,9 @@ public class SnowSceneTest implements FabricClientGameTest {
 	}
 
 	private static void snap(ClientGameTestContext context, TestSingleplayerContext sp, String name) {
-		sp.getConnection().waitForChunksRender();
+		TestMc.waitForChunksRender(sp);
 		context.waitTicks(5);
-		context.takeScreenshot(TestScreenshotOptions.of(name).withSize(1280, 720).disableCounterPrefix());
+		TestMc.shot(context, name);
 	}
 
 	/** Opens Sodium's settings on Better Snow's first page (reflection: Sodium is optional). */
@@ -1122,9 +1222,9 @@ public class SnowSceneTest implements FabricClientGameTest {
 	private static void shoot(ClientGameTestContext context, TestSingleplayerContext sp, TestServerContext server, String name, String tp) {
 		server.runCommand("tp @p " + tp);
 		context.waitTicks(10);
-		sp.getConnection().waitForChunksRender();
+		TestMc.waitForChunksRender(sp);
 		context.waitTicks(5);
-		context.takeScreenshot(TestScreenshotOptions.of(name).withSize(1280, 720).disableCounterPrefix());
+		TestMc.shot(context, name);
 	}
 
 	private static final String[][] SHOTS = {
@@ -1140,6 +1240,9 @@ public class SnowSceneTest implements FabricClientGameTest {
 		{"leaves", "-13 -58.2 18.5 180 25"},
 		{"stairs_iso", "10.5 -58.6 -7.5 0 30"},
 		{"stairs_detail", "-4.5 -59.0 6.3 -20 30"},
+		{"phantom_side", "-7 -57.8 -15.5 20 32"},
+		{"trees_big", "-54 -40 -26 0 18"},
+		{"trees_canopy", "-62 -44 -6 -10 12"},
 	};
 
 	private static void cmd(TestServerContext s, String c) {
@@ -1156,6 +1259,26 @@ public class SnowSceneTest implements FabricClientGameTest {
 		cmd(s, "fillbiome -24 -64 -16 23 -53 31 minecraft:snowy_plains");
 		cmd(s, "gamemode spectator @a");
 		cmd(s, "fill -20 " + Y + " -20 20 " + (Y + 10) + " 30 air");
+
+		// Fences and snow layers (z = -12..-8): a fence in a layer field open to the north must end in a
+		// snow side there (no cut edge, no bare fence under the sheet); a fence next to a single
+		// layer stays as it is.
+		cmd(s, "fill -12 " + Y + " -11 -8 " + Y + " -9 snow[layers=4]");
+		set(s, -10, Y, -10, "oak_fence");
+		set(s, -10, Y, -11, "air");
+		set(s, -4, Y, -10, "oak_fence");
+		set(s, -4, Y, -9, "snow[layers=4]");
+
+		// Big trees in snowy taiga (x = -70..-42, away from the other test areas): every leaf of a
+		// snowy tree greys, not just the top. (fillbiome takes at most 32768 blocks per command.)
+		for (int z = -12; z <= 24; z += 12) {
+			cmd(s, "fillbiome -72 -64 " + z + " -40 -20 " + (z + 11) + " minecraft:snowy_taiga");
+		}
+		cmd(s, "place feature minecraft:mega_spruce -64 " + Y + " 4");
+		cmd(s, "place feature minecraft:fancy_oak -54 " + Y + " 4");
+		cmd(s, "place feature minecraft:spruce -46 " + Y + " 2");
+		cmd(s, "place feature minecraft:birch -46 " + Y + " 10");
+		cmd(s, "place feature minecraft:dark_oak -56 " + Y + " 14");
 
 		// Row 1 (z = 5): fence line, wall line.
 		for (int x = -6; x <= -1; x++) {
@@ -1182,7 +1305,7 @@ public class SnowSceneTest implements FabricClientGameTest {
 		set(s, 2, Y + 1, 8, "lantern");
 		set(s, 3, Y, 8, "hopper");
 		set(s, 4, Y, 8, "oak_leaves[persistent=true]");
-		set(s, 5, Y, 8, "chain");
+		set(s, 5, Y, 8, "iron_chain");
 		set(s, 6, Y, 8, "cauldron");
 
 		// Row 3 (z = 11..15): real snow ground with plants and a fence standing in it.

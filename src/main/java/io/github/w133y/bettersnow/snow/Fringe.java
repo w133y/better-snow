@@ -16,6 +16,12 @@ import org.joml.Vector3fc;
  */
 public final class Fringe {
 	private static final float OFFSET = 0.002f;
+	/**
+	 * The fringe's top edge reaches this far up over the bottom of the snow above it. Pushed outwards by
+	 * {@link #OFFSET}, an edge exactly at the top would leave a hairline gap under the snow
+	 * layer's side when seen from above, showing the dark block face through it.
+	 */
+	private static final float LIP = 1f / 128f;
 	private static final int MAX = 96;
 	private static final ThreadLocal<Collector> COLLECTOR = ThreadLocal.withInitial(Collector::new);
 
@@ -114,7 +120,7 @@ public final class Fringe {
 			float ox = d.getStepX() * OFFSET, oz = d.getStepZ() * OFFSET;
 			for (int i = 0; i < 4; i++) {
 				float x = col.pos[b + i * 3], y = col.pos[b + i * 3 + 1], z = col.pos[b + i * 3 + 2];
-				e.pos(i, x + ox, y, z + oz);
+				e.pos(i, x + ox, y >= top - 1e-4f ? top + LIP : y, z + oz);
 				float along = d.getAxis() == Direction.Axis.X ? z : x;
 				float u = d == Direction.NORTH || d == Direction.EAST ? 1f - along : along;
 				u = mirror ? 1f - u : u;

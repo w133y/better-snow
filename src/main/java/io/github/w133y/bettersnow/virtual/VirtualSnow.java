@@ -10,7 +10,7 @@ import io.github.w133y.bettersnow.snow.Climate;
 import io.github.w133y.bettersnow.snow.SnowRules;
 import io.github.w133y.bettersnow.snow.SnowSprites;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.loader.api.FabricLoader;
@@ -53,11 +53,13 @@ public final class VirtualSnow {
 	private static final float MELT_PER_TICK = 1f / (20 * 160);
 	/** Level change after which the far (static) area is re-meshed. */
 	private static final float FAR_STEP = 1f / 48f;
-	private static final int LIVE_RADIUS = 28;
+	private static final int LIVE_RADIUS = 22;
 	private static final int STILL_TICKS_TO_BAKE = 40;
 	private static final int BAKE_OVERLAP_TICKS = 40;
 	/** Level change after which the live layer is rebuilt (each pixel flips at its own level). */
 	private static final float LIVE_STEP = 1f / 512f;
+	/** New live columns built per tick at most (a whole new zone is ~3300 columns, ~15 us each). */
+	private static final int NEW_COLUMNS_PER_TICK = 800;
 
 	/** Level used by chunk meshing. */
 	private static volatile float baked;
@@ -65,7 +67,16 @@ public final class VirtualSnow {
 	private static float raw;
 	private static float liveDrawn = -1f;
 	private static volatile boolean live;
+	/**
+	 * The live zone has just started and is still being built: the chunk meshes keep drawing the
+	 * snow there until every column is ready, then hand over (no holes while building).
+	 */
+	private static volatile boolean zonePending;
+	/** Far-area level steps taken: only every third one re-meshes the whole view. */
+	private static int farSteps;
 	private static volatile int liveX, liveZ;
+	private static boolean wasFalling;
+	private static float lastRaw;
 	private static int stillTicks;
 	private static int overlap;
 	private static String loadedKey;
@@ -112,8 +123,12 @@ public final class VirtualSnow {
 				min = Math.min(min, v);
 				max = Math.max(max, v);
 			}
-			lo = SnowField.firstLevel(min) - 1e-4f;
-			hi = SnowField.coveredLevel(max) + 1e-3f;
+			// Bounds of the pixel onsets (each pixel adds its own random part, see SnowField), and
+			// earlier in the lee of an obstacle when it fell in a wind. (Dust is not live: it stays
+			// in the chunk mesh, see SnowMesher#emitLiveDust.)
+			float lee = SnowField.windDir() != null ? -SnowField.MAX_LEE : 0f;
+			lo = SnowField.firstLevel(SnowField.pixelLow(min + lee)) - 1e-4f;
+			hi = SnowField.coveredLevel(SnowField.pixelHigh(max)) + 1e-3f;
 		}
 
 		boolean changesBetween(float a, float b) {
@@ -136,34 +151,53 @@ public final class VirtualSnow {
 
 	/** Whether virtual snow on full blocks of this column is drawn live (not in the chunk mesh). */
 	public static boolean isLive(int x, int z) {
-		return live && Math.abs(x - liveX) <= LIVE_RADIUS && Math.abs(z - liveZ) <= LIVE_RADIUS;
+		return live && !zonePending && Math.abs(x - liveX) <= LIVE_RADIUS && Math.abs(z - liveZ) <= LIVE_RADIUS;
 	}
 
-	/** Per-thread cache of column coverage for the current level (meshing asks a lot). */
-	private static final class ColumnCache {
-		float level = -1f;
-		final Long2ByteOpenHashMap map = new Long2ByteOpenHashMap();
+	/**
+	 * Per-thread cache of the level above which each column has snow (meshing asks a lot). The
+	 * threshold does not change with the level, so the cache survives every level step.
+	 */
+	private static final class ThresholdCache {
+		/** Column -> dust threshold (high 32 bits) and snow threshold (low 32 bits), as float bits. */
+		final Long2LongOpenHashMap map = new Long2LongOpenHashMap();
+		int frame = Integer.MIN_VALUE;
+
+		ThresholdCache() {
+			map.defaultReturnValue(Long.MIN_VALUE);
+		}
 	}
 
-	private static final ThreadLocal<ColumnCache> CACHE = ThreadLocal.withInitial(ColumnCache::new);
+	private static final ThreadLocal<ThresholdCache> CACHE = ThreadLocal.withInitial(ThresholdCache::new);
 
+	/** Whether virtual snow or its dust may show on this column (the mesher works out which). */
 	public static boolean coversColumn(int x, int z) {
 		float lvl = baked;
-		if (lvl <= 0f) {
-			return false;
-		}
-		ColumnCache c = CACHE.get();
-		if (c.level != lvl || c.map.size() > 65536) {
-			c.level = lvl;
-			c.map.clear();
+		return lvl > 0f && lvl > Float.intBitsToFloat((int) (thresholds(x, z) >>> 32));
+	}
+
+	/** Whether virtual snow (not just dust) may lie on this column. */
+	public static boolean snowInColumn(int x, int z) {
+		float lvl = baked;
+		return lvl > 0f && lvl > Float.intBitsToFloat((int) thresholds(x, z));
+	}
+
+	private static long thresholds(int x, int z) {
+		ThresholdCache cache = CACHE.get();
+		Long2LongOpenHashMap c = cache.map;
+		int frame = SnowField.frameVersion();
+		if (cache.frame != frame || c.size() > 65536) {
+			cache.frame = frame;
+			c.clear();
 		}
 		long key = ((long) x << 32) | (z & 0xFFFFFFFFL);
-		byte v = c.map.get(key);
-		if (v == 0) {
-			v = SnowField.columnCovered(x, z, lvl) ? (byte) 1 : (byte) 2;
-			c.map.put(key, v);
+		long t = c.get(key);
+		if (t == Long.MIN_VALUE) {
+			t = (long) Float.floatToRawIntBits(SnowField.columnThreshold(x, z)) << 32
+				| (Float.floatToRawIntBits(SnowField.columnSnowThreshold(x, z)) & 0xFFFFFFFFL);
+			c.put(key, t);
 		}
-		return v == 1;
+		return t;
 	}
 
 	public static void tick(ClientLevel level) {
@@ -175,6 +209,10 @@ public final class VirtualSnow {
 		ensureLoaded();
 		BlockPos at = mc.player.blockPosition();
 		boolean falling = cfg.virtualSnow && level.isRaining() && Climate.virtualSnowfall(level, at);
+		if (falling && !wasFalling) {
+			io.github.w133y.bettersnow.compat.Wind.snowfallStarted(raw <= 0f);
+		}
+		wasFalling = falling;
 		if (falling) {
 			raw = Math.min(1f, raw + GROW_PER_TICK * level.getRainLevel(1f));
 		} else if (raw > 0f && !level.isRaining() && level.isBrightOutside()) {
@@ -191,6 +229,7 @@ public final class VirtualSnow {
 		BetterSnowConfig cfg = BetterSnowConfig.get();
 		if (!cfg.animations) {
 			live = false;
+			zonePending = false;
 			if (raw != baked) {
 				baked = raw;
 				BetterSnow.remeshLoaded();
@@ -200,7 +239,10 @@ public final class VirtualSnow {
 		if (overlap > 0) {
 			overlap--;
 		}
-		boolean changing = Math.abs(raw - liveDrawn) > 1e-5f || Math.abs(raw - baked) > 1e-5f;
+		// The level moved (or the live layer is behind it). Not "differs from baked": baked only
+		// follows in steps, so a level that stopped between two steps would never bake.
+		boolean changing = raw != lastRaw || Math.abs(raw - liveDrawn) > 1e-5f || !live && Math.abs(raw - baked) > 1e-5f;
+		lastRaw = raw;
 		if (changing) {
 			stillTicks = 0;
 			if (!live) {
@@ -209,19 +251,27 @@ public final class VirtualSnow {
 				int ox = liveX, oz = liveZ;
 				liveX = player.getX();
 				liveZ = player.getZ();
-				// The zone left behind goes back to the chunk mesh at exactly the drawn level.
+				// The zone left behind goes back to the chunk mesh at exactly the drawn level; only
+				// the old and the new zone change, not the rest of the view.
 				baked = liveDrawn >= 0f ? liveDrawn : raw;
-				BetterSnow.remeshLoaded();
+				remeshZone(level, ox, oz);
+				remeshZone(level, liveX, liveZ);
 				overlap = BAKE_OVERLAP_TICKS;
 			}
 			if (Math.abs(raw - baked) >= FAR_STEP) {
 				baked = raw;
-				BetterSnow.remeshLoaded();
+				// A small step, invisible far away: the whole view only every third time.
+				if (++farSteps % 3 == 0) {
+					BetterSnow.remeshLoaded();
+				} else {
+					BetterSnow.remeshNear();
+				}
 			}
 		} else if (live && ++stillTicks >= STILL_TICKS_TO_BAKE) {
 			// Bake: chunk meshes take over with exactly the geometry drawn live.
 			baked = raw;
 			live = false;
+			zonePending = false;
 			overlap = BAKE_OVERLAP_TICKS;
 			BetterSnow.remeshLoaded();
 		}
@@ -262,14 +312,15 @@ public final class VirtualSnow {
 		liveX = player.getX();
 		liveZ = player.getZ();
 		live = true;
-		remeshZone(level, liveX, liveZ);
+		zonePending = true; // see rebuildLiveTimed: the zone is handed over once it is built
 	}
 
+	/** Re-meshes the snow band of the chunks under a live zone centred at (cx, cz). */
 	private static void remeshZone(ClientLevel level, int cx, int cz) {
 		int r = LIVE_RADIUS + 1;
-		Minecraft.getInstance().levelExtractor.setSectionRangeDirty(
-			SectionPos.blockToSectionCoord(cx - r), level.getMinSectionY(), SectionPos.blockToSectionCoord(cz - r),
-			SectionPos.blockToSectionCoord(cx + r), level.getMaxSectionY(), SectionPos.blockToSectionCoord(cz + r));
+		io.github.w133y.bettersnow.Remesher.columnsNow(level,
+			SectionPos.blockToSectionCoord(cx - r), SectionPos.blockToSectionCoord(cz - r),
+			SectionPos.blockToSectionCoord(cx + r), SectionPos.blockToSectionCoord(cz + r));
 	}
 
 	/** Brings the live layer to the exact current level (main thread). */
@@ -304,6 +355,10 @@ public final class VirtualSnow {
 			COLS.values().removeIf(c -> Math.abs(c.x - liveX) > LIVE_RADIUS + 16 || Math.abs(c.z - liveZ) > LIVE_RADIUS + 16);
 		}
 		BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+		// New columns are built a limited number per tick, so a new zone costs a few short ticks
+		// instead of one long frame.
+		int budget = NEW_COLUMNS_PER_TICK;
+		boolean unbuilt = false;
 		for (int x = liveX - LIVE_RADIUS; x <= liveX + LIVE_RADIUS; x++) {
 			for (int z = liveZ - LIVE_RADIUS; z <= liveZ + LIVE_RADIUS; z++) {
 				long k = key(x, z);
@@ -313,7 +368,11 @@ public final class VirtualSnow {
 					COLS.put(k, c);
 				}
 				if (Float.isNaN(c.built)) {
-					build(level, c, p);
+					if (budget-- > 0) {
+						build(level, c, p);
+					} else {
+						unbuilt = true;
+					}
 					continue;
 				}
 				int h = x * 7 + z * 13;
@@ -326,6 +385,11 @@ public final class VirtualSnow {
 					relight(level, c, p);
 				}
 			}
+		}
+		if (zonePending && !unbuilt) {
+			// The whole zone is drawn live now: take its snow out of the chunk meshes.
+			zonePending = false;
+			remeshZone(level, liveX, liveZ);
 		}
 	}
 
@@ -412,7 +476,7 @@ public final class VirtualSnow {
 			return;
 		}
 		int before = BUILD.size();
-		io.github.w133y.bettersnow.snow.SnowMesher.emitCap(BUILD.emitter(), level, pos, SnowRules.profileOf(st), 1f, 0f, raw, null, true, true);
+		io.github.w133y.bettersnow.snow.SnowMesher.emitCap(BUILD.emitter(), level, pos, SnowRules.profileOf(st), 1f, 0f, raw, null, true, true, false);
 		if (BUILD.size() == before) {
 			return;
 		}
@@ -437,7 +501,7 @@ public final class VirtualSnow {
 	}
 
 	public static void render(LevelRenderContext ctx) {
-		if ((!live && overlap <= 0) || COLS.isEmpty() || liveDrawn <= 0f || SnowSprites.snow == null) {
+		if ((!live && overlap <= 0) || zonePending || COLS.isEmpty() || liveDrawn <= 0f || SnowSprites.snow == null) {
 			return;
 		}
 		Vec3 cam = ctx.levelState().cameraRenderState.pos;
@@ -504,6 +568,9 @@ public final class VirtualSnow {
 			if (Files.exists(f)) {
 				JsonObject o = JsonParser.parseString(Files.readString(f)).getAsJsonObject();
 				raw = Math.clamp(o.get("amount").getAsFloat(), 0f, 1f);
+				if (o.has("windX") && o.has("windZ")) {
+					SnowField.setWind(new int[]{o.get("windX").getAsInt(), o.get("windZ").getAsInt()});
+				}
 				// Saved snow is already lying there: no need to animate it in.
 				baked = raw;
 				liveDrawn = raw;
@@ -522,6 +589,11 @@ public final class VirtualSnow {
 				Files.createDirectories(f.getParent());
 				JsonObject o = new JsonObject();
 				o.addProperty("amount", raw);
+				int[] wind = SnowField.windDir();
+				if (wind != null) {
+					o.addProperty("windX", wind[0]);
+					o.addProperty("windZ", wind[1]);
+				}
 				Files.writeString(f, o.toString());
 			} catch (Exception e) {
 				BetterSnow.LOGGER.warn("Could not save virtual snow state", e);
@@ -532,6 +604,7 @@ public final class VirtualSnow {
 		baked = 0f;
 		liveDrawn = -1f;
 		live = false;
+		zonePending = false;
 		COLS.clear();
 	}
 

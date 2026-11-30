@@ -2,7 +2,16 @@ plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
-version = project.mod_version
+// -Pmc=26.1|26.2|26.3: dependency versions come from versions/<mc>.properties and the few
+// version-specific classes from src/mc/<mc>/java. Other versions than the default build into build/mc<mc>.
+def mc = project.mc
+def mcProps = new Properties()
+file("versions/${mc}.properties").withInputStream { mcProps.load(it) }
+mcProps.each { k, v -> if (!project.hasProperty(k)) project.ext.set(k, v) }
+if (mc != '26.3') layout.buildDirectory = file("build/mc${mc}")
+sourceSets.main.java.srcDir "src/mc/${mc}/java"
+
+version = "${project.mod_version}+${mc}"
 group = project.maven_group
 base { archivesName = project.archives_base_name }
 
@@ -17,6 +26,13 @@ fabricApi {
 		eula = true
 		enableGameTests = false
 		enableClientGameTests = true
+	}
+}
+sourceSets.gametest.java.srcDir "src/mc/${mc}/gametest"
+// Other versions run in their own folders too, so worlds and options of different versions never mix.
+if (mc != '26.3') {
+	loom.runs.configureEach {
+		runDir(name == 'client' ? "build/mc${mc}/client" : "build/mc${mc}/run/${name}")
 	}
 }
 
@@ -51,9 +67,9 @@ dependencies {
 }
 
 processResources {
-	def version = project.version
-	inputs.property 'version', version
-	filesMatching('fabric.mod.json') { expand 'version': version }
+	def props = [version: project.version, minecraft: project.minecraft_dep]
+	inputs.properties props
+	filesMatching('fabric.mod.json') { expand props }
 }
 
 tasks.withType(JavaCompile).configureEach { it.options.release = 25 }
@@ -75,12 +91,14 @@ tasks.named('test') { failOnNoDiscoveredTests = false }
 // Put the chosen shader pack and an Iris config into the game-test run directory.
 tasks.named('runClientGameTest') {
 	def pack = project.findProperty('withIris')
-	def runDir = file('build/run/clientGameTest')
+	def runDir = layout.buildDirectory.dir('run/clientGameTest').get().asFile
 	// -Pdemo plays a slow guided tour instead of taking screenshots.
 	if (project.findProperty('demo')) jvmArgs '-Dbettersnow.demo=true'
 	if (project.findProperty('terrain')) jvmArgs '-Dbettersnow.terrain=true'
 	// -Pgif=true (or -Pgif=winter,settle,snowfall) shoots frame sequences for the mod page;
 	// tools/make_gifs.py makes GIFs of them.
+	// -Pbench=on|off plays a timed session (see SnowSceneTest#benchRun); add -Pprofile for the counters.
+	if (project.findProperty('bench')) jvmArgs "-Dbettersnow.bench=${project.findProperty('bench')}"
 	if (project.findProperty('gif')) jvmArgs "-Dbettersnow.gif=${project.findProperty('gif')}"
 	if (project.findProperty('profile')) {
 		jvmArgs '-Dbettersnow.profile=true'

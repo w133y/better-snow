@@ -203,7 +203,7 @@ public final class Footprints {
 			return;
 		}
 		Material.Baked bootMat = SnowSprites.footprintBoot, pawMat = SnowSprites.footprintPaw;
-		float partial = ctx.levelState().worldPartialTicks;
+		float partial = Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false);
 		Vec3 cam = ctx.levelState().cameraRenderState.pos;
 		PoseStack ps = ctx.poseStack();
 		ps.pushPose();

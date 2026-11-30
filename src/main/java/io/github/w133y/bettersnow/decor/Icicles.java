@@ -63,7 +63,8 @@ public final class Icicles {
 		if (!level.getBlockState(below).isAir() || !state.isFaceSturdy(level, pos, Direction.DOWN, SupportType.CENTER)) {
 			return false;
 		}
-		return openSide(level, pos) != null && Climate.snowyAt(level, pos);
+		// Snow must lie up there (dust of virtual snow does not make icicles).
+		return openSide(level, pos) != null && Climate.snowyAt(level, pos) && io.github.w133y.bettersnow.snow.SnowRules.snowLies(level, pos);
 	}
 
 	/** Deterministic layout for a position (same every rebuild, also used for drips). */
@@ -138,7 +139,7 @@ public final class Icicles {
 			e.cullFace(null);
 			e.tintIndex(-1);
 			e.ambientOcclusion(TriState.FALSE);
-			e.shadeDirectionOverride(Direction.UP);
+			io.github.w133y.bettersnow.Mc.shadeAsTop(e);
 			e.materialBake(mat, MutableQuadView.BAKE_NORMALIZED);
 			e.emit();
 		}

@@ -10,16 +10,16 @@ Snow that sits on every block, not just on full ones.
 - Snow hanging over the edges of snowy blocks
 - Icicles under snowy roofs, dripping in the sun
 - No holes in the snow around plants and fences
-- Snow on leaves, and on the ground under trees
+- Leaves with snow on them turn white, and snow lies on the ground under trees
 - Snow that appears and melts smoothly, pixel by pixel
 - Footprints in the snow
-- Frost on grass on cold nights
+- A faint frost on grass on cold nights
 
 ![A snowy village](winter.gif)
 
 ## Snow in any biome (optional)
 
-Turn on *Virtual Snow* and rain turns into snow anywhere. It covers the ground in patches and melts in the sun. Only you can see it. It's off by default.
+Turn on *Virtual Snow* and rain turns into snow anywhere. First a dusting of flakes, then patches that grow and join; it melts in the sun. Only you can see it. It's off by default.
 
 ![Snow falling over a plains village](snowfall.gif)
 
@@ -29,10 +29,11 @@ Turn on *Virtual Snow* and rain turns into snow anywhere. It covers the ground i
 - **Resource packs:** the snow uses your pack's snow texture, including 32× and 64× packs.
 - **Settings:** in Mod Menu or Sodium. Each option says how much it affects performance.
 - **Works with:** Sodium, Iris shaders, Distant Horizons, Voxy, ImmersiveVFX.
+- **Wind:** with Particle Rain or WindLink, snow drifts with the wind, piles up behind fences and walls, and sticks to the windward side of things.
 
 ## Requirements
 
-Minecraft 26.3, Fabric Loader 0.20.1+, Fabric API.
+Minecraft 26.1–26.1.2, 26.2 or 26.3 (a separate file for each), Fabric Loader 0.20.1+, Fabric API.
 
 ---
 

@@ -2,6 +2,6 @@
 	"required": true,
 	"package": "io.github.w133y.bettersnow.mixin",
 	"compatibilityLevel": "JAVA_25",
-	"client": ["ClientLevelMixin", "ClientLevelWeatherMixin", "SpriteSourcesAccessor"],
+	"client": ["BlockStateFlagsMixin", "ClientLevelMixin", "WeatherMixin", "WeatherDriftMixin", "SpriteSourcesAccessor"],
 	"injectors": { "defaultRequire": 1 }
 }

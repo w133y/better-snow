@@ -24,6 +24,9 @@ public final class CompatMixinPlugin implements IMixinConfigPlugin {
 		if (mixinClassName.endsWith("ImmersiveVfxTagsMixin")) {
 			return FabricLoader.getInstance().isModLoaded("immersivevfx");
 		}
+		if (mixinClassName.endsWith("ParticleRainSnowMixin")) {
+			return FabricLoader.getInstance().isModLoaded("particlerain");
+		}
 		return true;
 	}
 

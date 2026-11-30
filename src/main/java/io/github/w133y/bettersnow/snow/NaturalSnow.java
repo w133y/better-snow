@@ -18,6 +18,8 @@ public final class NaturalSnow {
 
 	private static float raw = 0.8f;
 	private static volatile float level = 0.8f;
+	private static int steps;
+	private static boolean wasSnowing;
 
 	private NaturalSnow() {
 	}
@@ -34,6 +36,10 @@ public final class NaturalSnow {
 		}
 		BlockPos at = mc.player.blockPosition();
 		boolean snowing = world.isRaining() && Climate.naturallySnowy(world, at);
+		if (snowing && !wasSnowing) {
+			io.github.w133y.bettersnow.compat.Wind.snowfallStarted(io.github.w133y.bettersnow.virtual.VirtualSnow.amount() <= 0f);
+		}
+		wasSnowing = snowing;
 		if (snowing) {
 			raw = Math.min(1f, raw + GROW_PER_TICK * world.getRainLevel(1f));
 		} else {
@@ -42,7 +48,12 @@ public final class NaturalSnow {
 		float q = Math.round(raw / STEP) * STEP;
 		if (q != level) {
 			level = q;
-			BetterSnow.remeshLoaded();
+			// A small step, invisible far away: the whole view only every third time.
+			if (++steps % 3 == 0) {
+				BetterSnow.remeshLoaded();
+			} else {
+				BetterSnow.remeshNear();
+			}
 		}
 	}
 
