@@ -859,6 +859,15 @@ public class SnowSceneTest implements FabricClientGameTest {
 			context.waitTicks(2);
 			frame(context, "settle", f++);
 		}
+		// What each placed block ended up with (snow flags, parts an animation still hides, light).
+		for (String[] step : steps) {
+			String[] o = step[0].split(" ");
+			net.minecraft.core.BlockPos bp = new net.minecraft.core.BlockPos(x + Integer.parseInt(o[0]), y + Integer.parseInt(o[1]), z + Integer.parseInt(o[2]));
+			context.runOnClient(mc -> System.out.println("[bettersnow-test] settle " + step[1] + " flags "
+				+ io.github.w133y.bettersnow.snow.SnowyModel.computeFlags(mc.level, bp, mc.level.getBlockState(bp))
+				+ " hidden " + io.github.w133y.bettersnow.anim.SnowAnimations.hiddenMask(bp)
+				+ " light " + mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, bp.above())));
+		}
 	}
 
 	/**

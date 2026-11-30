@@ -175,11 +175,14 @@ public final class SnowMesher {
 		if (BetterSnowConfig.get().capGaps) {
 			punchGaps(pos, h, p);
 		}
+		if (field) {
+			SnowRules.carveFootprint(level, pos, h, N);
+		}
 		// Virtual snow lies in patches from the noise field; natural snow (and snow under a
 		// host standing in real snow) covers the whole top.
 		s.virtual = field && !Climate.naturallySnowy(level, pos) && !SnowRules.groundUnderPhantom(level, pos);
 		// Under a high overhang only part of the snow drifts in, in patches from the same field.
-		float reach = field ? SnowRules.topReach(level, pos, level.getBlockState(pos)) : 1f;
+		float reach = field ? SnowRules.topReach(level, pos, level.getBlockState(pos)) * SnowRules.warmth(level, pos) : 1f;
 		if (s.virtual || reach < 1f) {
 			carveByField(pos, h, s, (s.virtual ? (fieldLevel >= 0f ? fieldLevel : VirtualSnow.amount()) : 1f) * reach,
 				s.virtual ? SnowRules.leeBias(level, pos) : 0f);
@@ -446,6 +449,19 @@ public final class SnowMesher {
 		return k;
 	}
 
+	/**
+	 * Whether the block next to a side face hides the face's top edge (at height {@code top}):
+	 * a full block does, real snow only as deep as it is (a thin layer in front of a barrel
+	 * leaves its top edge, and the snow hanging over it, in view).
+	 */
+	private static boolean hidden(BlockState next, float top) {
+		if (next.isSolidRender()) {
+			return true;
+		}
+		float snow = SnowRules.snowHeight(next);
+		return !Float.isNaN(snow) && snow >= top - 1e-3f;
+	}
+
 	/** Cell kind in a row: 0 bare, 1..{@link SnowField#DUST_STAGES} dusted, {@link #SNOW_KIND} snow. */
 	private static int kind(long row, long d0, long d1, long d2, int x) {
 		if ((row >>> x & 1L) != 0) {
@@ -533,7 +549,7 @@ public final class SnowMesher {
 			boolean border = step > 0 ? plane > 1f - 1e-3f : plane < 1e-3f;
 			if (border) {
 				BlockState next = level.getBlockState(pos.relative(d));
-				if (next.isSolidRender() || SnowRules.isSnowMaterial(next)) {
+				if (hidden(next, top)) {
 					continue; // the face is hidden
 				}
 			}
@@ -771,7 +787,7 @@ public final class SnowMesher {
 			boolean border = step > 0 ? plane > 1f - 1e-3f : plane < 1e-3f;
 			if (border) {
 				BlockState next = level.getBlockState(pos.relative(d));
-				if (next.isSolidRender() || SnowRules.isSnowMaterial(next)) {
+				if (hidden(next, top)) {
 					continue; // the face is hidden
 				}
 			}

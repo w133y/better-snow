@@ -42,6 +42,11 @@ public final class SnowyModel extends WrapperBlockStateModel {
 	public static final int WHITE = 32;
 	/** Icicles hanging under the block. */
 	public static final int ICICLES = 64;
+	/**
+	 * The host above stands in snow: this block draws its flat snow sheet (the host's own model
+	 * would sway with it under shaders that wave plants).
+	 */
+	public static final int SHEET_ABOVE = 128;
 	/** Decorations that grow/melt with animations. */
 	public static final int ANIMATED = CAP | PHANTOM | SNOW_ABOVE | SELF | ICICLES;
 
@@ -82,7 +87,8 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		}
 		// A block buried under another (no snow, plant or fence on top of it) gets nothing, unless
 		// it is a plant or fence itself: most blocks of a chunk end here, on two cached flags.
-		int up = SnowRules.flags(level.getBlockState(pos.above()));
+		BlockState upState = level.getBlockState(pos.above());
+		int up = SnowRules.flags(upState);
 		if ((up & (StateFlags.AIR | StateFlags.SNOW | StateFlags.HOST)) == 0 && (own & StateFlags.HOST) == 0) {
 			// Leaves inside a canopy still grey with their tree.
 			return (own & StateFlags.LEAVES) != 0 && SnowRules.leafSnow(level, pos, state) > 0f ? WHITE : 0;
@@ -90,6 +96,10 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		int f = 0;
 		if (SnowRules.phantomAt(level, pos, state) && SnowRules.phantomHeight(level, pos) > 0f) {
 			f |= PHANTOM;
+		}
+		if ((up & StateFlags.HOST) != 0 && SnowRules.phantomAt(level, pos.above(), upState)
+			&& SnowRules.phantomHeight(level, pos.above()) > 0f) {
+			f |= SHEET_ABOVE;
 		}
 		boolean above = SnowRules.snowAbove(level, pos);
 		if (above) {
@@ -180,8 +190,9 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		boolean virtualCap = (f & CAP) != 0 && !Climate.naturallySnowy(level, pos) && !SnowRules.groundUnderPhantom(level, pos);
 		// Near the player, virtual snow is drawn live while it changes (see VirtualSnow).
 		// (Snow drifted in under an overhang is not on the live layer: it stays in the chunk mesh.)
-		boolean liveHere = withBlock && virtualCap && VirtualSnow.isLive(pos.getX(), pos.getZ())
-			&& SnowRules.topReach(level, pos, state) >= 1f;
+		// (Not on leaves: shaders sway leaves, and live snow drawn apart from them would not sway.)
+		boolean liveHere = withBlock && virtualCap && (SnowRules.flags(state) & StateFlags.LEAVES) == 0
+			&& VirtualSnow.isLive(pos.getX(), pos.getZ()) && SnowRules.topReach(level, pos, state) >= 1f;
 		// Snow is painted into the block's own top faces, except for randomly offset models.
 		boolean paint = withBlock && (f & CAP) != 0 && !liveHere && !state.hasOffsetFunction();
 		boolean needBase = withBlock || leafFringe;
@@ -220,9 +231,18 @@ public final class SnowyModel extends WrapperBlockStateModel {
 		}
 		// The cap itself only in the chunk mesh: animation snapshots draw it live.
 		boolean lifted = withBlock && (f & CAP) != 0 && !liveHere && !paint;
-		// The phantom sheet, like the cap, is only in the chunk mesh: animations draw it live.
-		boolean sheet = withBlock && (f & PHANTOM) != 0;
-		if (lifted || sheet) {
+		// The snow sheet of the host standing on this block (see SHEET_ABOVE), unless it is still
+		// growing in live (an animation of the host draws it then).
+		if (withBlock && (f & SHEET_ABOVE) != 0 && (SnowAnimations.hiddenMask(pos.above()) & PHANTOM) == 0) {
+			BlockPos host = pos.above();
+			emitter.pushTransform(q -> {
+				q.translate(0f, 1f, 0f);
+				return true;
+			});
+			SnowMesher.emitPlane(emitter, level, host, SnowRules.phantomHeight(level, host));
+			emitter.popTransform();
+		}
+		if (lifted) {
 			// Plants are randomly offset by the renderer; snow on them must not move with them.
 			Vec3 off = withBlock && state.hasOffsetFunction() ? state.getOffset(pos) : Vec3.ZERO;
 			boolean shift = off.lengthSqr() > 0;
@@ -232,9 +252,6 @@ public final class SnowyModel extends WrapperBlockStateModel {
 					q.translate(ox, oy, oz);
 					return true;
 				});
-			}
-			if (sheet) {
-				SnowMesher.emitPlane(emitter, level, pos, SnowRules.phantomHeight(level, pos));
 			}
 			if (lifted) {
 				SnowMesher.emitCap(emitter, level, pos, profile, 1f, 0f, -1f, null, true, drape);

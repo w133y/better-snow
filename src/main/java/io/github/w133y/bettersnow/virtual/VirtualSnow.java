@@ -408,8 +408,8 @@ public final class VirtualSnow {
 		p.set(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) - 1, z);
 		BlockState st = level.getBlockState(p);
 		if (st.is(net.minecraft.tags.BlockTags.LEAVES)) {
-			// The canopy itself gets snow; with snow under trees, so does the ground below it.
-			liveCap(level, p, st);
+			// The canopy's snow stays in the leaves' own mesh (shaders sway leaves, see SnowyModel);
+			// with snow under trees, the ground below it is live.
 			if (BetterSnowConfig.get().snowUnderTrees) {
 				p.set(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 1, z);
 				liveColumn(level, p, level.getBlockState(p));

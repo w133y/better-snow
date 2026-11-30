@@ -319,6 +319,71 @@ public final class SnowRules {
 			|| io.github.w133y.bettersnow.virtual.VirtualSnow.snowInColumn(pos.getX(), pos.getZ());
 	}
 
+	/**
+	 * How much snow the warmth of a light leaves on this block's top, 0..1. A glowing block itself
+	 * (glowstone, a lit lamp...) keeps only a thin dusting; right at a bright light a few patches
+	 * melt; a block away it is barely touched. (Under a lamp standing on the block, the snow also
+	 * melts back in a ragged ring around it, see carveFootprint.)
+	 */
+	public static float warmth(BlockAndTintGetter level, BlockPos pos) {
+		if (level.getBlockState(pos).getLightEmission() >= 10) {
+			return 0.15f;
+		}
+		int light = level.getBrightness(LightLayer.BLOCK, pos.above());
+		return light >= 15 ? 0.75f : light == 14 ? 0.92f : 1f;
+	}
+
+	/**
+	 * A solid little thing stands on the block below (a lantern, a pot, a chain): it has a
+	 * collision shape that touches its floor but does not cover all of it. Plants have none.
+	 */
+	public static boolean sitsOn(BlockAndTintGetter level, BlockPos pos, BlockState state) {
+		if (!isPhantomHost(state)) {
+			return false;
+		}
+		net.minecraft.world.phys.shapes.VoxelShape shape = state.getCollisionShape(level, pos);
+		return !shape.isEmpty() && shape.min(Direction.Axis.Y) < 1e-3;
+	}
+
+	/** Width (blocks) of the ragged ring a lamp standing on a block melts into the snow around it. */
+	private static final float MELT_RING = 5f / 16f;
+
+	/**
+	 * Removes the snow cells of a top surface that lie under what stands on the block (see
+	 * {@link #sitsOn}): the footprint of its collision boxes that touch the floor. A lamp also
+	 * melts the snow back around it, less with every pixel further out, in a ragged edge.
+	 */
+	public static void carveFootprint(BlockAndTintGetter level, BlockPos pos, float[] h, int n) {
+		BlockPos up = pos.above();
+		BlockState above = level.getBlockState(up);
+		if (!sitsOn(level, up, above)) {
+			return;
+		}
+		boolean lamp = above.getLightEmission() >= 10;
+		for (net.minecraft.world.phys.AABB box : above.getCollisionShape(level, up).toAabbs()) {
+			if (box.minY > 1e-3) {
+				continue;
+			}
+			for (int z = 0; z < n; z++) {
+				float cz = (z + 0.5f) / n;
+				float dz = (float) Math.max(0, Math.max(box.minZ - cz, cz - box.maxZ));
+				for (int x = 0; x < n; x++) {
+					float cx = (x + 0.5f) / n;
+					float dx = (float) Math.max(0, Math.max(box.minX - cx, cx - box.maxX));
+					float d = Math.max(dx, dz);
+					if (d == 0f) {
+						h[x + z * n] = Float.NaN;
+					} else if (lamp && d < MELT_RING) {
+						float melt = 1f - d / MELT_RING;
+						if (io.github.w133y.bettersnow.core.Noise.hash01(pos.getX() * n + x, pos.getY(), pos.getZ() * n + z, 97) < melt * 0.9f) {
+							h[x + z * n] = Float.NaN;
+						}
+					}
+				}
+			}
+		}
+	}
+
 	/** Whether a cap belongs here at all (ignoring animation). */
 	public static boolean capEligible(BlockAndTintGetter level, BlockPos pos, BlockState state) {
 		return capPlace(level, pos, state) && (Climate.snowyAt(level, pos) || groundUnderPhantom(level, pos));
@@ -343,7 +408,10 @@ public final class SnowRules {
 				return false;
 			}
 			boolean virtual = !Climate.naturallySnowy(level, pos) && snowReach(level, up, true, throughLeaves(state)) > 0f;
-			if (!virtual && !groundUnderPhantom(level, pos)) {
+			// Something small standing on top (a lantern on a fence post): snow lies around it,
+			// not under it (see sitsOn).
+			boolean around = sitsOn(level, up, above) && snowReach(level, up, true, throughLeaves(state)) > 0f;
+			if (!virtual && !around && !groundUnderPhantom(level, pos)) {
 				return false;
 			}
 			return profileOf(state).any;
