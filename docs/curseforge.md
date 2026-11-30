@@ -1,8 +1,8 @@
-# Better Snow
+# Winter Coat
 
 Snow that sits on every block, not just on full ones.
 
-![Snow settling on freshly placed blocks](settle.gif)
+![Snow settling on freshly placed blocks](https://raw.githubusercontent.com/w133y/winter-coat/main/docs/settle.gif)
 
 ## What it adds
 
@@ -10,18 +10,18 @@ Snow that sits on every block, not just on full ones.
 - Snow hanging over the edges of snowy blocks
 - Icicles under snowy roofs, dripping in the sun
 - No holes in the snow around plants and fences
-- Leaves with snow on them turn white, and snow lies on the ground under trees
+- Snowy trees turn grey, the whole tree, and snow lies on the ground under them
 - Snow that appears and melts smoothly, pixel by pixel
 - Footprints in the snow
 - A faint frost on grass on cold nights
 
-![A snowy village](winter.gif)
+![A snowy village](https://raw.githubusercontent.com/w133y/winter-coat/main/docs/winter.gif)
 
 ## Snow in any biome (optional)
 
 Turn on *Virtual Snow* and rain turns into snow anywhere. First a dusting of flakes, then patches that grow and join; it melts in the sun. Only you can see it. It's off by default.
 
-![Snow falling over a plains village](snowfall.gif)
+![Snow falling over a plains village](https://raw.githubusercontent.com/w133y/winter-coat/main/docs/snowfall.gif)
 
 ## Good to know
 

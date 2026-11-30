@@ -18,7 +18,7 @@ import java.lang.invoke.MethodType;
  * <p>Two views of it: the wind right now (falling snow drifts with it) and the prevailing wind,
  * averaged over a few minutes (where snow piles up: drifts behind obstacles, snow plastered on
  * windward faces, patches stretched along it). Both are read through method handles, so neither
- * mod is needed to build or run Better Snow.
+ * mod is needed to build or run Winter Coat.
  */
 public final class Wind {
 	/** Ticks between samples of the wind at the player. */

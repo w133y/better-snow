@@ -17,12 +17,12 @@ import java.lang.invoke.MethodType;
 
 /**
  * Support for ImmersiveVFX (client effects overhaul by Shinyflvres). Reached through reflection
- * and an optional mixin, so Better Snow neither needs it nor breaks without it.
+ * and an optional mixin, so Winter Coat neither needs it nor breaks without it.
  *
  * <ul>
  * <li>ImmersiveVFX lets a placed block spring into place; snow waits until it has landed
  *     instead of settling in mid-air.</li>
- * <li>ImmersiveVFX draws its own weather from biome tags. Where Better Snow turns rain into
+ * <li>ImmersiveVFX draws its own weather from biome tags. Where Winter Coat turns rain into
  *     virtual snowfall, its weather and ambience follow as for a snowy plain (see
  *     {@code ImmersiveVfxTagsMixin}).</li>
  * </ul>
@@ -65,7 +65,7 @@ public final class ImmersiveVfxCompat {
 	}
 
 	/**
-	 * The biome ImmersiveVFX should take this one for: a snowy plain where Better Snow makes it
+	 * The biome ImmersiveVFX should take this one for: a snowy plain where Winter Coat makes it
 	 * snow (temperature offset or "snow everywhere"), otherwise null (no change).
 	 */
 	public static Holder<Biome> coldStandIn(Holder<Biome> biome) {

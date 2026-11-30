@@ -14,7 +14,7 @@ import net.caffeinemc.mods.sodium.api.config.structure.StatefulOptionBuilder;
 
 import java.util.EnumSet;
 
-/** Adds Better Snow pages to Sodium's video settings. Loaded only when Sodium is installed. */
+/** Adds Winter Coat pages to Sodium's video settings. Loaded only when Sodium is installed. */
 public final class SodiumIntegration implements ConfigEntryPoint {
 	@Override
 	public void registerConfigLate(ConfigBuilder builder) {

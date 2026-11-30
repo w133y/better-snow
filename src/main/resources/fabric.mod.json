@@ -2,13 +2,13 @@
 	"schemaVersion": 1,
 	"id": "bettersnow",
 	"version": "${version}",
-	"name": "Better Snow",
+	"name": "Winter Coat",
 	"description": "Client-side snow overhaul: snow that follows block models, caps, animations, frost, icicles and virtual snowfall. Virtual snow exists only on your screen.",
 	"authors": [
 		"w1z4r_d"
 	],
 	"contact": {
-		"sources": "https://github.com/w133y/better-snow"
+		"sources": "https://github.com/w133y/winter-coat"
 	},
 	"license": "MIT",
 	"environment": "client",

@@ -8,7 +8,7 @@ import net.minecraft.util.ExtraCodecs;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-/** Lets Better Snow register its own atlas sprite source type (see SnowTextures). */
+/** Lets Winter Coat register its own atlas sprite source type (see SnowTextures). */
 @Mixin(SpriteSources.class)
 public interface SpriteSourcesAccessor {
 	@Accessor("ID_MAPPER")

@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Particle Rain support: it asks the biome itself what falls, so where Better Snow's virtual
+ * Particle Rain support: it asks the biome itself what falls, so where Winter Coat's virtual
  * snow falls it would draw rain. Its one helper for that is told it snows there (its snow
  * particles then also drift with its wind).
  */

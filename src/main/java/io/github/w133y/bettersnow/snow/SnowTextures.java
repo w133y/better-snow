@@ -14,7 +14,7 @@ import java.io.InputStream;
 import java.util.Optional;
 
 /**
- * Block-atlas sprite source that makes Better Snow's textures out of the snow texture actually
+ * Block-atlas sprite source that makes Winter Coat's textures out of the snow texture actually
  * in use, so a resource pack's snow look (and its resolution: 16, 32 or 64 pixels) carries over
  * to the fringe, snowy leaf clumps, footprints and frost; icicles follow its resolution.
  *

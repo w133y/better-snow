@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import java.util.BitSet;
 
 /**
- * ImmersiveVFX picks weather, fog and ambience from biome tags. Where Better Snow makes it
+ * ImmersiveVFX picks weather, fog and ambience from biome tags. Where Winter Coat makes it
  * snow, report the tags of a snowy plain, so its weather shows snow instead of rain over the
  * snow piling up. Applied only when ImmersiveVFX is installed; never required.
  */
