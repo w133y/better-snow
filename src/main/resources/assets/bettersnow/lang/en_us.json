@@ -64,7 +64,7 @@
 	"bettersnow.option.preset.high": "High",
 	"bettersnow.option.preset.custom": "Custom",
 	"bettersnow.option.footprints": "Footprints",
-	"bettersnow.option.footprints.tooltip": "Players and animals leave footprints that slowly fade; falling snow fills them.",
+	"bettersnow.option.footprints.tooltip": "Players and animals leave footprints that slowly fade; falling snow fills them. With Residuum installed and its footprints on, Residuum draws them instead, on this snow too.",
 	"bettersnow.impact": "PC load: %s",
 	"bettersnow.impact.none": "none",
 	"bettersnow.impact.low": "low",

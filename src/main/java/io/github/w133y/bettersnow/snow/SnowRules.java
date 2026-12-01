@@ -56,7 +56,8 @@ public final class SnowRules {
 	}
 
 	public static BlockStateModel modelOf(BlockState state) {
-		return SnowyModel.unwrap(Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(state));
+		BlockStateModel under = SnowyModel.under(state);
+		return under != null ? under : SnowyModel.unwrap(Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(state));
 	}
 
 	public static TopProfile profileOf(BlockState state) {

@@ -29,6 +29,7 @@ Turn on *Virtual Snow* and rain turns into snow anywhere. First a dusting of fla
 - **Resource packs:** the snow uses your pack's snow texture, including 32× and 64× packs.
 - **Settings:** in Mod Menu or Sodium. Each option says how much it affects performance.
 - **Works with:** Sodium, Iris shaders, Distant Horizons, Voxy, ImmersiveVFX.
+- **Residuum:** made to go with it, and each works without the other. With both installed, Residuum's footprints sink into Winter Coat's snow (fence caps, snow among layers, virtual snow) and Winter Coat leaves its own off; Winter Coat's snow textures can be redrawn in Residuum's texture editor and shared in its packs.
 - **Wind:** with Particle Rain or WindLink, snow drifts with the wind, piles up behind fences and walls, and sticks to the windward side of things.
 
 ## Requirements

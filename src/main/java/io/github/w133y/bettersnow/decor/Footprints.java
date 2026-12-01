@@ -79,7 +79,8 @@ public final class Footprints {
 	public static void tick(ClientLevel level) {
 		BetterSnowConfig cfg = BetterSnowConfig.get();
 		Minecraft mc = Minecraft.getInstance();
-		if (!cfg.footprints || mc.player == null) {
+		// With Residuum installed and its footprints on, it draws them, on Winter Coat's snow too (see ResiduumLink)
+		if (!cfg.footprints || mc.player == null || io.github.w133y.bettersnow.compat.ResiduumLink.residuumPrints()) {
 			if (!PRINTS.isEmpty()) {
 				clear();
 			}

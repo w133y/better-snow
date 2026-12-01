@@ -50,8 +50,31 @@ public final class SnowyModel extends WrapperBlockStateModel {
 	/** Decorations that grow/melt with animations. */
 	public static final int ANIMATED = CAP | PHANTOM | SNOW_ABOVE | SELF | ICICLES;
 
+	/**
+	 * The model each state had under this wrapper, as it was given to it. Looking a state's model up again and only
+	 * taking this wrapper off is not enough: another mod's wrapper round this one (Residuum's bending plants) would be
+	 * found again and call back into this one without end.
+	 */
+	private static final java.util.Map<BlockState, BlockStateModel> UNDER = new java.util.concurrent.ConcurrentHashMap<>();
+
 	public SnowyModel(BlockStateModel wrapped) {
 		super(wrapped);
+	}
+
+	/** Wraps a state's model, remembering what it was under this wrapper. */
+	public static SnowyModel wrap(BlockState state, BlockStateModel model) {
+		UNDER.put(state, model);
+		return new SnowyModel(model);
+	}
+
+	/** Forgets the models of the last bake, before a new one. */
+	public static void forgetModels() {
+		UNDER.clear();
+	}
+
+	/** The model a state has under Winter Coat's wrapper, or null when it was not wrapped. */
+	public static BlockStateModel under(BlockState state) {
+		return UNDER.get(state);
 	}
 
 	public static BlockStateModel unwrap(BlockStateModel m) {

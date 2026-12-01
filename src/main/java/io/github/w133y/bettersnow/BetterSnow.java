@@ -38,11 +38,13 @@ public final class BetterSnow implements ClientModInitializer {
 		// Snow textures are built from the snow texture in use (see SnowTextures).
 		io.github.w133y.bettersnow.mixin.SpriteSourcesAccessor.bettersnow$idMapper().put(id("snow_textures"), io.github.w133y.bettersnow.snow.SnowTextures.CODEC);
 		ColorResolverRegistry.register(Climate.RESOLVER);
+		io.github.w133y.bettersnow.compat.ResiduumLink.init();
 		net.fabricmc.fabric.api.client.rendering.v1.ClientTooltipComponentCallback.EVENT.register(
 			c -> c instanceof io.github.w133y.bettersnow.config.PreviewTooltip.Data d ? new io.github.w133y.bettersnow.config.PreviewTooltip(d.pic()) : null);
 		ModelLoadingPlugin.register(ctx -> {
 			TopProfile.clearCache();
 			SnowRules.clearCaches();
+			SnowyModel.forgetModels();
 			boolean[] spritesBaked = {false};
 			ctx.modifyBlockModelAfterBake().register((model, c) -> {
 				if (!spritesBaked[0]) {
@@ -50,7 +52,7 @@ public final class BetterSnow implements ClientModInitializer {
 					SnowSprites.bake(c.baker());
 					io.github.w133y.bettersnow.virtual.VirtualSnow.invalidate();
 				}
-				return new SnowyModel(model);
+				return SnowyModel.wrap(c.state(), model);
 			});
 		});
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {

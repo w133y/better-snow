@@ -64,7 +64,7 @@
 	"bettersnow.option.preset.high": "Високий",
 	"bettersnow.option.preset.custom": "Власний",
 	"bettersnow.option.footprints": "Сліди на снігу",
-	"bettersnow.option.footprints.tooltip": "Гравці й тварини лишають сліди, що поволі зникають; снігопад їх замітає.",
+	"bettersnow.option.footprints.tooltip": "Гравці й тварини лишають сліди, що поволі зникають; снігопад їх замітає. Якщо встановлено Residuum і в ньому ввімкнено сліди, їх малює Residuum, і на цьому снігу теж.",
 	"bettersnow.impact": "Навантаження на ПК: %s",
 	"bettersnow.impact.none": "немає",
 	"bettersnow.impact.low": "низьке",
